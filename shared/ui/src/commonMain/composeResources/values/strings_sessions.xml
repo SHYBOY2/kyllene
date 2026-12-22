@@ -513,6 +513,8 @@
     <string name="sessions_hub_capabilities_detail">Skills, toolsets and MCP servers</string>
     <string name="sessions_hub_plugins_detail">Gateway extensions and pages</string>
     <string name="sessions_hub_insights_detail">Usage, cost and top tools</string>
+    <string name="focus_feed_title">Focus Feed</string>
+    <string name="focus_feed_detail">Videos and posts picked by your agent</string>
     <string name="sessions_hub_config_detail">Hermes settings and config.yaml</string>
     <string name="sessions_group_today">Today</string>
     <string name="sessions_group_yesterday">Yesterday</string>

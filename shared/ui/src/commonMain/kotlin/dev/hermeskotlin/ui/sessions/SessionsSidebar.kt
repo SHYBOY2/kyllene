@@ -1,5 +1,6 @@
 package dev.hermeskotlin.ui.sessions
 
+import com.composables.icons.lucide.Rss
 import dev.hermeskotlin.designsystem.components.Tooltip
 import dev.hermeskotlin.designsystem.components.handCursor
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -370,6 +371,7 @@ fun SessionsSidebar(
     onOpenDesktopRoom: (DesktopRoom) -> Unit = {},
     /** Opens a plugin's page over the app, from the Plugins page. */
     onOpenPlugin: (DashboardPlugin) -> Unit = {},
+    onOpenFocusFeed: () -> Unit = {},
     /** The open chat has a turn running. */
     selectedRunning: Boolean = false,
     /** A tapped Inbox notification the app passed on: the Inbox opens, at its run; [onInboxLinkTaken] once it has. */
@@ -808,6 +810,7 @@ fun SessionsSidebar(
                     SidebarPage.Config -> configOpen = true
                     SidebarPage.Plugins -> pluginsOpen = true
                     SidebarPage.Insights -> insightsOpen = true
+                    SidebarPage.FocusFeed -> onOpenFocusFeed()
                     SidebarPage.SubscriptionUsage -> subscriptionUsageOpen = true
                 }
             }
@@ -969,6 +972,7 @@ fun SessionsSidebar(
                 SidebarPage.Capabilities -> capabilitiesOpen = true
                 SidebarPage.Plugins -> pluginsOpen = true
                 SidebarPage.Insights -> insightsOpen = true
+                SidebarPage.FocusFeed -> onOpenFocusFeed()
                 SidebarPage.SubscriptionUsage -> subscriptionUsageOpen = true
                 SidebarPage.Config -> configOpen = true
                 SidebarPage.Chats, SidebarPage.Bots -> Unit
@@ -2215,6 +2219,7 @@ internal val NAV_PAGES = listOf(
     SidebarPage.Inbox,
     SidebarPage.Scheduled,
     SidebarPage.Insights,
+    SidebarPage.FocusFeed,
     SidebarPage.SubscriptionUsage,
     SidebarPage.Capabilities,
     SidebarPage.Plugins,
@@ -2237,6 +2242,7 @@ internal fun navIcon(page: SidebarPage): ImageVector = when (page) {
     SidebarPage.Inbox -> Lucide.Inbox
     SidebarPage.Scheduled -> Lucide.CalendarClock
     SidebarPage.Insights -> Lucide.ChartColumn
+    SidebarPage.FocusFeed -> Lucide.Rss
     SidebarPage.SubscriptionUsage -> Lucide.ChartPie
     SidebarPage.Capabilities -> Lucide.Blocks
     SidebarPage.Plugins -> Lucide.Puzzle
@@ -2251,6 +2257,7 @@ internal fun navLabel(page: SidebarPage): StringResource = when (page) {
     SidebarPage.Inbox -> Res.string.sessions_nav_inbox
     SidebarPage.Scheduled -> Res.string.sessions_nav_scheduled
     SidebarPage.Insights -> Res.string.sessions_nav_insights
+    SidebarPage.FocusFeed -> Res.string.focus_feed_title
     SidebarPage.SubscriptionUsage -> Res.string.chat_usage_subscription_cached
     SidebarPage.Capabilities -> Res.string.sessions_nav_capabilities
     SidebarPage.Plugins -> Res.string.sessions_nav_plugins

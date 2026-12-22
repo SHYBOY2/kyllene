@@ -102,6 +102,8 @@ import dev.hermeskotlin.ui.settings.AppLockCover
 import dev.hermeskotlin.ui.settings.PhoneQuestion
 import dev.hermeskotlin.ui.settings.PhoneQuestionDialog
 import dev.hermeskotlin.ui.settings.SettingsScreen
+import dev.hermeskotlin.ui.focusfeed.FocusFeedPage
+import dev.hermeskotlin.ui.focusfeed.focusFeedUrl
 import dev.hermeskotlin.ui.plugins.PluginWebView
 import dev.hermeskotlin.ui.signin.SignInScreen
 import dev.hermeskotlin.ui.update.LocalSupportOffer
@@ -545,6 +547,7 @@ private fun Home(
     // A plugin's page open over everything, served by the gateway itself; null when none is open.
     var pluginUrl by rememberSaveable { mutableStateOf<String?>(null) }
     var pluginLabel by rememberSaveable { mutableStateOf<String?>(null) }
+    var focusFeedOpen by rememberSaveable { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
     // The chat bar's options button, which the desktop's menu hangs from when it opened the menu.
     var menuAnchor by remember { mutableStateOf<Rect?>(null) }
@@ -933,6 +936,7 @@ private fun Home(
                     openDesktopRoom = room.key
                     closeDrawer()
                 },
+                onOpenFocusFeed = { focusFeedOpen = true },
                 onOpenPlugin = { plugin ->
                     // The page lives on the gateway the app is signed in to; view it there.
                     plugin.openPath?.let { path ->
@@ -1277,6 +1281,13 @@ private fun Home(
             onOpenGateways = onOpenGateways,
             profile = chatsProfile,
             onRegisterVaultClose = { closeVaultForm = it },
+        )
+    }
+
+    if (focusFeedOpen) {
+        FocusFeedPage(
+            url = focusFeedUrl(route.gateway.url),
+            onClose = { focusFeedOpen = false },
         )
     }
 

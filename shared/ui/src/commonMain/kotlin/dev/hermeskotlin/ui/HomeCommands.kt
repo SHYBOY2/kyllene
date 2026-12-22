@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import com.composables.icons.lucide.Rss
 import dev.hermeskotlin.designsystem.components.verticalScrollWithBar
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -158,6 +159,7 @@ private val PAGE_ICONS = listOf(
     SidebarPage.Config to Lucide.SlidersHorizontal,
     SidebarPage.Plugins to Lucide.Puzzle,
     SidebarPage.Insights to Lucide.ChartColumn,
+    SidebarPage.FocusFeed to Lucide.Rss,
     SidebarPage.SubscriptionUsage to Lucide.ChartPie,
 )
 

@@ -184,6 +184,7 @@ enum class SidebarPage(val label: StringResource) {
     Config(Res.string.app_page_config),
     Plugins(Res.string.plugins_title),
     Insights(Res.string.app_page_insights),
+    FocusFeed(Res.string.focus_feed_title),
     SubscriptionUsage(Res.string.chat_usage_subscription_cached),
 }
 
