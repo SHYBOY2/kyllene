@@ -224,6 +224,7 @@
     <string name="plugins_open">Open %1$s</string>
     <string name="plugins_close_page">Close the page</string>
     <string name="plugins_page_failed">Couldn’t open the page.</string>
+    <string name="focus_feed_open_in_browser">Open in the browser</string>
     <string name="app_open_link">Open link</string>
     <string name="app_copy_link">Copy link</string>
     <string name="wallpaper_dialog_title">Chat background</string>

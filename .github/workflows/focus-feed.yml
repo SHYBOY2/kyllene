@@ -37,3 +37,9 @@ jobs:
         with:
           name: kyllene-apk
           path: androidApp/build/outputs/apk/foss/dev/*.apk
+      - name: Test the Focus Feed links
+        run: >
+          ./gradlew --no-daemon
+          -Dorg.gradle.jvmargs="-Xmx6g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
+          -Dkotlin.daemon.jvmargs="-Xmx3g"
+          :shared:ui:testAndroidHostTest --tests "*.FocusFeedLinkTest"

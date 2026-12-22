@@ -131,9 +131,13 @@
         android:theme="@style/Theme.HermesKotlin"
         android:usesCleartextTraffic="true">
 
-        <!-- The app; the launcher opens it through the icon aliases below. -->
+        <!--
+            The app; the launcher opens it through the icon aliases below. Turning the phone keeps the window:
+            a video going full screen turns it, and must play on.
+        -->
         <activity
             android:name=".HeraldActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
             android:exported="true"
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize">
