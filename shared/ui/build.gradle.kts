@@ -47,6 +47,8 @@ kotlin {
         androidMain.dependencies {
             implementation(libs.androidx.activity.compose)
             implementation(libs.androidx.core.ktx)
+            // Keeps the sign-ins of pages read from Focus Feed apart from the gateway's.
+            implementation(libs.androidx.webkit)
             // The Health switch asks for Health Connect's permissions through its own screen.
             implementation(libs.androidx.health.connect)
             // Screens the agent draws in the chat (experiment), themed through Material's roles.

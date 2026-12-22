@@ -28,6 +28,15 @@ class FocusFeedLinkTest {
     }
 
     @Test
+    fun redditStaysInTheApp() {
+        assertEquals(FocusFeedLink.Page, kind("https://www.reddit.com/r/android/"))
+        assertEquals(FocusFeedLink.Page, kind("https://www.reddit.com/login/"))
+        // Its "open in the app" links are neither pages nor something the reader may start.
+        assertEquals(FocusFeedLink.Other, kind("reddit://reddit/r/android"))
+        assertEquals(FocusFeedLink.Other, kind("market://details?id=com.reddit.frontpage"))
+    }
+
+    @Test
     fun lookAlikesAreOrdinaryPages() {
         assertEquals(FocusFeedLink.Page, kind("https://notyoutube.com/"))
         assertEquals(FocusFeedLink.Page, kind("https://example.com/youtube.com"))

@@ -36,6 +36,9 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.webkit.ProfileStore
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import com.composables.icons.lucide.ExternalLink
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.X
@@ -110,14 +113,17 @@ actual fun FocusFeedPage(url: String, onClose: () -> Unit) {
     }
 }
 
-/** One web page over the feed, with its way back: Back walks the page's own history first, then closes it. */
+/**
+ * One web page over the feed (an article, Reddit), with its way back: Back walks the page's own history first,
+ * then closes it. A site the user signs in to there stays signed in.
+ */
 @Composable
 private fun PageReader(page: ReadPage, video: FullScreenVideo, onClose: () -> Unit) {
     val context = LocalContext.current
     val links by rememberUpdatedState(LocalUriHandler.current)
     var address by remember(page) { mutableStateOf(page.url) }
     val view = remember(page) {
-        feedWebView(context, video).apply {
+        feedWebView(context, video, profile = READER_PROFILE).apply {
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                     val link = request.url.toString()
@@ -178,7 +184,12 @@ private fun PageReader(page: ReadPage, video: FullScreenVideo, onClose: () -> Un
 }
 
 @SuppressLint("SetJavaScriptEnabled")
-private fun feedWebView(context: Context, video: FullScreenVideo) = WebView(context).apply {
+private fun feedWebView(context: Context, video: FullScreenVideo, profile: String? = null) = WebView(context).apply {
+    // Cookies of its own: the dashboard's pages empty the shared jar when they close. Must come first.
+    if (profile != null && WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+        ProfileStore.getInstance().getOrCreateProfile(profile)
+        WebViewCompat.setProfile(this, profile)
+    }
     layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
     settings.javaScriptEnabled = true
     settings.domStorageEnabled = true
@@ -203,5 +214,6 @@ private fun Context.findActivity(): Activity? = when (this) {
     else -> null
 }
 
+private const val READER_PROFILE = "focus-feed-pages"
 private const val YOUTUBE_APP = "com.google.android.youtube"
 private const val X_APP = "com.twitter.android"
