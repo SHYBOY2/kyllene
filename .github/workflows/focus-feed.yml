@@ -67,14 +67,22 @@ jobs:
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
           T=$ANDROID_HOME/cmdline-tools/latest/bin
-          yes | $T/sdkmanager --licenses >/dev/null || true
-          $T/sdkmanager --install emulator platform-tools "system-images;android-35;google_apis;x86_64" >/dev/null
+          (yes || true) | timeout 120 $T/sdkmanager --licenses >/dev/null || true
+          timeout 600 $T/sdkmanager --install emulator platform-tools "system-images;android-35;google_apis;x86_64" >sdk.log 2>&1 || true
+          export ANDROID_AVD_HOME=$HOME/.android/avd; mkdir -p "$ANDROID_AVD_HOME"
           echo no | $T/avdmanager create avd -n phone -k "system-images;android-35;google_apis;x86_64" -d pixel_6
+          sed -i '/dataPartition.size/d' "$ANDROID_AVD_HOME/phone.avd/config.ini"; echo 'disk.dataPartition.size=4G' >> "$ANDROID_AVD_HOME/phone.avd/config.ini"
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
-          nohup $ANDROID_HOME/emulator/emulator -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 >emulator.log 2>&1 &
-          timeout 600 $ANDROID_HOME/platform-tools/adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
-          sleep 20
+          nohup $ANDROID_HOME/emulator/emulator -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu swiftshader -memory 4096 >emulator.log 2>&1 &
+          for i in $(seq 100); do
+            [ "$(timeout 10 $ANDROID_HOME/platform-tools/adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && { sleep 20; exit 0; }
+            pgrep -f qemu-system >/dev/null || [ $i -lt 5 ] || break
+            sleep 5
+          done
+          (df -h / | tail -1; ls -l /dev/kvm; tail -5 sdk.log; tail -40 emulator.log) | head -c 8000 | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g; s/^/::warning title=No emulator::/'
+          exit 1
       - name: Try it
         run: |
           sudo apt-get install -y -qq ffmpeg >/dev/null
@@ -83,4 +91,9 @@ jobs:
           APK=$(ls androidApp/build/outputs/apk/foss/debug/*.apk | head -1)
           adb install -r -g "$APK"
           PKG=$($ANDROID_HOME/build-tools/$(ls $ANDROID_HOME/build-tools | sort -V | tail -1)/aapt2 dump packagename "$APK")
-          bash .github/focus-feed/try.sh "$PKG"
+          bash .github/focus-feed/try.sh "$PKG" >tried.txt 2>&1 && ok=yes || ok=no
+          cat tried.txt
+          # Said on the run's page too, where it can be read without signing in.
+          grep -E '^(PASS|FAIL|SKIP|failed)' tried.txt | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g; s/^/::notice title=Tried::/'
+          [ $ok = yes ] || head -c 30000 tried.txt | tr -d '\r' | sed 's/^::[a-z]*:://; s/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g; s/^/::warning title=Everything it said::/'
+          [ $ok = yes ]
