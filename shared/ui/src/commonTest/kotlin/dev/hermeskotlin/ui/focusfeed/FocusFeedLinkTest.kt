@@ -43,4 +43,28 @@ class FocusFeedLinkTest {
         assertEquals(FocusFeedLink.Page, kind("https://youtube.com@example.com/"))
         assertEquals(FocusFeedLink.Page, kind("https://gateway.example:84440/"))
     }
+
+    @Test
+    fun subredditExtractionAndLockWork() {
+        val allowed = setOf("artificial", "localllama")
+        assertEquals("artificial", subredditFromUrl("https://www.reddit.com/r/Artificial/top/?t=day"))
+        assertEquals("localllama", subredditFromUrl("https://old.reddit.com/r/LocalLLaMA/comments/abc123/test/"))
+        assertEquals(null, subredditFromUrl("https://www.reddit.com/r/all/"))
+        assertEquals(null, subredditFromUrl("https://www.reddit.com/r/popular/"))
+        assertEquals(null, subredditFromUrl("https://www.reddit.com/"))
+
+        assertEquals(true, isAllowedRedditSub("https://www.reddit.com/r/artificial/", allowed))
+        assertEquals(true, isAllowedRedditSub("https://www.reddit.com/r/LocalLLaMA/comments/xyz/post/", allowed))
+        assertEquals(true, isAllowedRedditSub("https://www.reddit.com/comments/xyz/", allowed))
+        assertEquals(true, isAllowedRedditSub("https://v.redd.it/abcdef123/DASH_720.mp4", allowed))
+        assertEquals(true, isAllowedRedditSub("https://i.redd.it/photo.jpg", allowed))
+
+        assertEquals(false, isAllowedRedditSub("https://www.reddit.com/", allowed))
+        assertEquals(false, isAllowedRedditSub("https://www.reddit.com/r/all/", allowed))
+        assertEquals(false, isAllowedRedditSub("https://www.reddit.com/r/popular/", allowed))
+        assertEquals(false, isAllowedRedditSub("https://www.reddit.com/r/funny/", allowed))
+        assertEquals(false, isAllowedRedditSub("https://www.reddit.com/best/", allowed))
+        assertEquals(false, isAllowedRedditSub("reddit://reddit/r/artificial", allowed))
+        assertEquals(false, isAllowedRedditSub("https://example.com/article", allowed))
+    }
 }
