@@ -12,6 +12,8 @@ import android.content.pm.PackageManager
 import android.graphics.Rect
 import android.graphics.drawable.Icon
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
@@ -29,27 +31,41 @@ import androidx.webkit.WebViewFeature
 import org.json.JSONObject
 
 /**
- * What the app adds to the video on the feed's page: a small window over other apps, the sound alone while the phone is
- * locked ([FocusSoundService]), and files saved to the phone ([FocusFiles]). The page has the video and its controls.
+ * What the app adds to the video on the feed's page: a small window over other apps, playing on while the app is left or
+ * the phone is locked, the phone's own controls for it ([FocusSoundService]), and files saved to the phone
+ * ([FocusFiles]). The page has the video and plays it, out of sight too.
  *
  * Page to app, through `window.FocusPlayer`: `{op: hello}`; `{op: now, id, title, channel, t, len, playing, muted, rate,
- * a, float, lock, x, y, w, h, next}` every few seconds and at each change; `{op: none}`; `{op: float}`; `{op: sound}`;
- * `{op: video}`; `{op: toggle}`; `{op: save, key, path, name, mime}`; `{op: unsave, key}`.
- * App to page: `{ev: float, on}`, `{ev: do, what: play|pause|next}`, `{ev: sound, on, stay, id, t, playing}`,
- * `{ev: saved, key, state, pct, error}`, `{ev: sorry, text}`.
+ * a, float, lock, x, y, w, h, prev, next}` every few seconds and at each change; `{op: none}`; `{op: float}`;
+ * `{op: save, key, path, name, mime}`; `{op: unsave, key}`.
+ * App to page: `{ev: float, on}`, `{ev: do, what: play|pause|next|previous|seek, t}`, `{ev: sound, on, id, t, playing}`
+ * when the feed's server has to give the sound, `{ev: saved, key, state, pct, error}`, `{ev: sorry, text}`.
  */
-internal class FocusPlayer(private val activity: ComponentActivity, private val site: String) {
+internal class FocusPlayer(
+    private val activity: ComponentActivity,
+    private val site: String,
+    private val leaveFull: () -> Unit,
+) {
     private var page: JavaScriptReplyProxy? = null
     private var view: WebView? = null
     private var now: FocusPlaying? = null
     private var place = Rect()
+    private val main = Handler(Looper.getMainLooper())
 
     private var floating = false
     private var floatedUntil = 0L
-    /** When the page's video stopped without being told to: the system pauses it as the screen goes off. */
-    private var fellSilentAt = 0L
-    /** Off the screen: what the page says about playing is then the system's doing, not the user's. */
+
+    /** It plays as far as the user is concerned, whatever the system does to the page. */
+    private var wanted = false
+
+    /** Sent out of the small window with its Sound only button. */
+    private var soundOnly = false
+
+    /** Off the screen. */
     private var away = false
+
+    /** What to tell the user when they are back. */
+    private var note: String? = null
 
     /** Another page lies over the feed: a small window would show that one. */
     var covered = false
@@ -87,6 +103,14 @@ internal class FocusPlayer(private val activity: ComponentActivity, private val 
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && now?.let { it.playing && it.floats } == true && !covered) float()
     }
 
+    private val onPhone = object : FocusSound.Page {
+        override fun order(what: String, positionMs: Long?) = this@FocusPlayer.order(what, positionMs)
+
+        override fun heard(sound: FocusSoundState?, note: String?) = this@FocusPlayer.heard(sound, note)
+
+        override fun closed() = letRest()
+    }
+
     private val life = LifecycleEventObserver { _, event ->
         when (event) {
             Lifecycle.Event.ON_START -> back()
@@ -99,6 +123,9 @@ internal class FocusPlayer(private val activity: ComponentActivity, private val 
     fun attach(feed: WebView) {
         view = feed
         page = null
+        // The view before this one is gone, and its video with it.
+        if (now != null) forget()
+        (feed as? FocusView)?.staysAwake = { wanted && now?.let { soundOnly || it.lasts && !it.muted } == true }
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return
         runCatching {
             WebViewCompat.addWebMessageListener(feed, "FocusPlayer", setOf(site)) { _, message, _, isMainFrame, reply ->
@@ -116,7 +143,7 @@ internal class FocusPlayer(private val activity: ComponentActivity, private val 
         activity.addOnPictureInPictureModeChangedListener(modeChanged)
         activity.addOnUserLeaveHintListener(leaving)
         activity.lifecycle.addObserver(life)
-        FocusSound.heard = ::heard
+        FocusSound.page = onPhone
     }
 
     fun end() {
@@ -124,29 +151,27 @@ internal class FocusPlayer(private val activity: ComponentActivity, private val 
         activity.removeOnPictureInPictureModeChangedListener(modeChanged)
         activity.removeOnUserLeaveHintListener(leaving)
         activity.lifecycle.removeObserver(life)
-        FocusSound.heard = null
-        FocusSound.stop(activity)
         files.end()
-        now = null
-        shape()
+        forget()
+        FocusSound.page = null
         page = null
         view = null
     }
 
+    /** No video any more. */
+    private fun forget() {
+        main.removeCallbacksAndMessages(null)
+        now = null
+        wanted = false
+        FocusSound.stop()
+        shape()
+    }
+
     private fun take(message: JSONObject) {
         when (message.optString("op")) {
-            // A page that was loaded anew while the sound went on.
-            "hello" -> FocusSound.state?.let(::heard)
             "now" -> said(message)
-            "none" -> {
-                now = null
-                if (!FocusSound.stays) FocusSound.stop(activity)
-                shape()
-            }
+            "none" -> forget()
             "float" -> if (!float()) sorry("This phone does not allow a floating window for the app. Look in its settings under Picture-in-picture.")
-            "sound" -> soundOnly()
-            "video" -> giveBack()
-            "toggle" -> FocusSound.toggle(activity)
             "save" -> save(message)
             "unsave" -> files.drop(message.optString("key"))
         }
@@ -156,24 +181,39 @@ internal class FocusPlayer(private val activity: ComponentActivity, private val 
         fun track(from: JSONObject) = FocusTrack(from.optString("id"), from.optString("title").take(300), from.optString("channel").take(200))
         val track = track(message)
         if (!VIDEO_ID.matches(track.id)) return
-        val list = message.optJSONArray("next")
-        val at = SystemClock.elapsedRealtime()
-        val before = now
-        val playing = message.optBoolean("playing")
-        if (before?.playing == true && !playing) fellSilentAt = at
-        now = FocusPlaying(
+        fun tracks(name: String) = buildList {
+            val list = message.optJSONArray(name) ?: return@buildList
+            for (i in 0 until list.length()) list.optJSONObject(i)?.let(::track)?.takeIf { VIDEO_ID.matches(it.id) }?.let(::add)
+        }
+        val video = FocusPlaying(
             track = track,
             positionMs = (message.optDouble("t", 0.0) * 1000).toLong().coerceAtLeast(0),
             lengthMs = (message.optDouble("len", 0.0) * 1000).toLong().coerceAtLeast(0),
-            playing = playing,
+            playing = message.optBoolean("playing"),
             muted = message.optBoolean("muted"),
             rate = message.optDouble("rate", 1.0).toFloat().coerceIn(0.25f, 3f),
             aspect = message.optDouble("a", 0.0),
             floats = message.optBoolean("float", true),
             lasts = message.optBoolean("lock", true),
-            next = buildList { if (list != null) for (i in 0 until list.length()) list.optJSONObject(i)?.let(::track)?.takeIf { VIDEO_ID.matches(it.id) }?.let(::add) },
-            at = at,
+            previous = tracks("prev"),
+            next = tracks("next"),
+            at = SystemClock.elapsedRealtime(),
         )
+        now = video
+        val seen = activity.lifecycle.currentState
+        when {
+            // While the server's sound plays, the page's video stands still for it.
+            FocusSound.own != null -> Unit
+            video.playing -> wanted = true
+            // Out of the user's hands a stop is the system's doing, except at the end.
+            seen.isAtLeast(Lifecycle.State.RESUMED) || video.lengthMs > 0 && video.positionMs > video.lengthMs - 1_500 -> wanted = false
+        }
+        main.removeCallbacks(lost)
+        if (video.playing) main.postDelayed(lost, LOST_MS)
+        if (FocusSound.own == null) {
+            val shows = video.playing && !video.muted && (video.floats || video.lasts)
+            FocusSound.show(activity, video, start = shows && seen.isAtLeast(Lifecycle.State.STARTED))
+        }
         val density = activity.resources.displayMetrics.density
         fun side(name: String) = (message.optDouble(name, 0.0) * density).toInt()
         if (!floating) place = Rect(side("x"), side("y"), side("x") + side("w"), side("y") + side("h"))
@@ -209,7 +249,7 @@ internal class FocusPlayer(private val activity: ComponentActivity, private val 
             },
         )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            builder.setAutoEnterEnabled(video != null && video.playing && video.floats && !covered)
+            builder.setAutoEnterEnabled(video != null && video.playing && video.floats && !covered && !soundOnly)
             // The page isn't a plain picture that could be stretched along.
             builder.setSeamlessResizeEnabled(false)
         }
@@ -231,55 +271,99 @@ internal class FocusPlayer(private val activity: ComponentActivity, private val 
     private fun float(): Boolean = canFloat && now != null && !covered &&
         runCatching { activity.enterPictureInPictureMode(window()) }.onFailure { Log.w(TAG, "No floating window", it) }.getOrDefault(false)
 
-    // ---- the sound alone
+    // ---- out of sight
 
     private fun gone() {
         away = true
-        if (FocusSound.runs) return
-        val at = SystemClock.elapsedRealtime()
         val video = now
-        val wasPlaying = video != null && (video.playing || at - fellSilentAt < FELL_SILENT_MS)
         val screenOff = !activity.getSystemService(PowerManager::class.java).isInteractive ||
             activity.getSystemService(KeyguardManager::class.java).isKeyguardLocked
-        when (focusLeave(video, wasPlaying, screenOff, wasFloating = floating || at - floatedUntil < JUST_NOW_MS)) {
-            FocusLeave.Nothing -> Unit
-            FocusLeave.Sound -> if (video != null) FocusSound.start(activity, site, video, video.positionAt(at), stays = false)
-            FocusLeave.Pause -> order("pause")
+        val wasFloating = floating || SystemClock.elapsedRealtime() - floatedUntil < JUST_NOW_MS
+        val how = focusLeave(video, wanted, screenOff, wasFloating, soundOnly)
+        Log.i(TAG, "Left: $how (wanted $wanted, plays ${video?.playing}, floating $wasFloating, screen off $screenOff)")
+        when (how) {
+            FocusLeave.Nothing -> letRest()
+            FocusLeave.Stay -> {
+                // What fills the screen is a view of the browser's own, which can't be kept awake.
+                leaveFull()
+                main.postDelayed(again, AGAIN_MS)
+            }
+            FocusLeave.Pause -> {
+                order("pause")
+                FocusSound.stop()
+                main.postDelayed(::letRest, REST_MS)
+            }
         }
+    }
+
+    /** The system stopped the video as the app went: it is started once more, and then the server has to help. */
+    private val again = Runnable {
+        if (away && wanted && now?.playing == false) {
+            Log.i(TAG, "Stopped by the system, started again")
+            order("play")
+            main.postDelayed(help, HELP_MS)
+        }
+    }
+    private val help = Runnable { if (away && wanted && now?.playing == false) playOwn() }
+
+    /** The page has not said a word for long: its process is gone or asleep. */
+    private val lost = Runnable {
+        val video = now ?: return@Runnable
+        Log.w(TAG, "No word from the page")
+        if (away && wanted) {
+            playOwn()
+        } else {
+            now = video.copy(playing = false, positionMs = video.positionAt(SystemClock.elapsedRealtime()))
+                .also { FocusSound.show(activity, it, start = false) }
+        }
+    }
+
+    private fun playOwn() {
+        val video = now ?: return
+        if (FocusSound.own != null) return
+        Log.i(TAG, "The sound comes from the feed's server")
+        FocusSound.playOwn(activity, site, video, video.positionAt(SystemClock.elapsedRealtime()))
     }
 
     private fun back() {
         if (!away) return
         away = false
-        if (FocusSound.runs && !FocusSound.stays) giveBack()
-    }
-
-    /** The picture goes, the sound stays until the user wants the picture back. */
-    private fun soundOnly() {
-        val video = now ?: return
-        FocusSound.start(activity, site, video, video.positionAt(SystemClock.elapsedRealtime()), stays = true)
-        if (floating) activity.moveTaskToBack(false)
-    }
-
-    private fun giveBack() {
-        val sound = FocusSound.state
-        FocusSound.stop(activity)
-        val event = JSONObject().put("ev", "sound").put("on", false)
-        if (sound != null) event.put("id", sound.id).put("t", sound.positionMs / 1000.0).put("playing", sound.playing)
-        tell(event)
-    }
-
-    /** The service began, paused, went to another video, or ended by itself. */
-    private fun heard(sound: FocusSoundState?) {
-        val event = JSONObject().put("ev", "sound")
-        if (sound == null) {
-            event.put("on", false).put("playing", false)
-            if (FocusSound.lastId.isNotEmpty()) event.put("id", FocusSound.lastId).put("t", FocusSound.lastMs / 1000.0)
-            tell(event)
-        } else {
-            tell(event.put("on", true).put("stay", sound.stays).put("playing", sound.playing).put("id", sound.id))
+        soundOnly = false
+        main.removeCallbacks(again)
+        main.removeCallbacks(help)
+        FocusSound.ownState?.let {
+            FocusSound.takeBack()
+            tellSound(it, on = false)
         }
+        note?.let(::sorry)
+        note = null
+        shape()
     }
+
+    /** The page may sleep when nothing plays and nobody sees it. */
+    private fun letRest() {
+        if (away) (view as? FocusView)?.rest()
+    }
+
+    /** The window goes, the video plays on without it. */
+    private fun soundOnly() {
+        if (now == null || !floating) return
+        soundOnly = true
+        shape()
+        activity.moveTaskToBack(false)
+    }
+
+    private fun heard(sound: FocusSoundState?, why: String?) {
+        if (sound != null) return tellSound(sound, on = true)
+        note = why
+        wanted = false
+        val video = FocusSound.video ?: return
+        tellSound(FocusSoundState(video.track.id, video.positionMs, playing = false), on = false)
+    }
+
+    private fun tellSound(sound: FocusSoundState, on: Boolean) = tell(
+        JSONObject().put("ev", "sound").put("on", on).put("id", sound.id).put("t", sound.positionMs / 1000.0).put("playing", sound.playing),
+    )
 
     // ---- files
 
@@ -290,7 +374,18 @@ internal class FocusPlayer(private val activity: ComponentActivity, private val 
         files.save(key, site + path, focusFileName(message.optString("name")), message.optString("mime"))
     }
 
-    private fun order(what: String) = tell(JSONObject().put("ev", "do").put("what", what))
+    private fun order(what: String, positionMs: Long? = null) {
+        when (what) {
+            "pause" -> wanted = false
+            "play", "next", "previous" -> {
+                wanted = true
+                (view as? FocusView)?.wake()
+            }
+        }
+        val event = JSONObject().put("ev", "do").put("what", what)
+        if (positionMs != null) event.put("t", positionMs / 1000.0)
+        tell(event)
+    }
 
     private fun sorry(text: String) = tell(JSONObject().put("ev", "sorry").put("text", text))
 
@@ -305,7 +400,10 @@ internal class FocusPlayer(private val activity: ComponentActivity, private val 
         const val TOGGLE = "toggle"
         const val NEXT = "next"
         const val SOUND = "sound"
-        const val FELL_SILENT_MS = 2_000L
+        const val LOST_MS = 15_000L
+        const val AGAIN_MS = 1_200L
+        const val HELP_MS = 3_500L
+        const val REST_MS = 500L
         const val JUST_NOW_MS = 1_000L
         val VIDEO_ID = Regex("[A-Za-z0-9_-]{11}")
     }

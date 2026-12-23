@@ -133,11 +133,11 @@ private fun FocusFeed(url: String, onClose: () -> Unit) {
     }
 
     val window = remember(context) { RedditWindow({ feedWebView(context, video, profile = READER_PROFILE) }, ::openOutside) }
-    val player = remember(context, url) { (context.findActivity() as? ComponentActivity)?.let { FocusPlayer(it, focusFeedSite(url)) } }
+    val player = remember(context, url) { (context.findActivity() as? ComponentActivity)?.let { FocusPlayer(it, focusFeedSite(url), leaveFull = video::leave) } }
     val feed = remember(url, life) {
         feedWebView(context, video).apply {
             // Tells the site it runs in this screen, which can open what it links to.
-            settings.userAgentString = "${settings.userAgentString} FocusFeedApp/3"
+            settings.userAgentString = "${settings.userAgentString} FocusFeedApp/4"
             // The tap that opens a video was on the feed, not on the player inside it.
             settings.mediaPlaybackRequiresUserGesture = false
             window.attach(this, focusFeedSite(url))
@@ -387,7 +387,7 @@ private fun PageReader(page: ReadPage, video: FullScreenVideo, onClose: () -> Un
 }
 
 @SuppressLint("SetJavaScriptEnabled")
-private fun feedWebView(context: Context, video: FullScreenVideo, profile: String? = null) = WebView(
+private fun feedWebView(context: Context, video: FullScreenVideo, profile: String? = null) = FocusView(
     // The app's own window theme is a light one, which would ask every page for its light look.
     ContextThemeWrapper(context, android.R.style.Theme_Material_NoActionBar),
 ).apply {

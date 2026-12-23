@@ -12,9 +12,11 @@ internal data class FocusPlaying(
     val muted: Boolean,
     val rate: Float,
     val aspect: Double,
-    /** What the user chose: a floating window when the app is left, and sound that goes on in a locked phone. */
+    /** What the user chose: a floating window when the app is left, and playing on without one or in a locked phone. */
     val floats: Boolean,
     val lasts: Boolean,
+    /** The list it was opened from, on both sides of it; the nearest one is last here and first there. */
+    val previous: List<FocusTrack>,
     val next: List<FocusTrack>,
     /** When it was told, on the clock that also runs while the phone sleeps. */
     val at: Long,
@@ -31,19 +33,23 @@ internal enum class FocusLeave {
     /** Nothing plays. */
     Nothing,
 
-    /** The sound goes on without the picture. */
-    Sound,
+    /** The video plays on out of sight, with its controls in the shade and on the lock screen. */
+    Stay,
 
     /** The user is done with it. */
     Pause,
 }
 
-/** What happens to the video as the app goes off the screen; [wasFloating] in its small window until just now. */
-internal fun focusLeave(playing: FocusPlaying?, wasPlaying: Boolean, screenOff: Boolean, wasFloating: Boolean): FocusLeave = when {
-    playing == null || !wasPlaying -> FocusLeave.Nothing
+/**
+ * What happens to the video as the app goes off the screen. [wanted]: it plays as far as the user is concerned;
+ * [wasFloating]: in its small window until just now; [soundOnly]: sent away from there with its Sound only button.
+ */
+internal fun focusLeave(playing: FocusPlaying?, wanted: Boolean, screenOff: Boolean, wasFloating: Boolean, soundOnly: Boolean): FocusLeave = when {
+    playing == null || !wanted -> FocusLeave.Nothing
+    soundOnly -> FocusLeave.Stay
     // The small window goes away while the screen is on: its cross was tapped.
     wasFloating && !screenOff -> FocusLeave.Pause
-    playing.lasts && !playing.muted -> FocusLeave.Sound
+    playing.lasts && !playing.muted -> FocusLeave.Stay
     else -> FocusLeave.Pause
 }
 

@@ -9,7 +9,7 @@ class FocusPlaybackTest {
     private val video = FocusPlaying(
         track = FocusTrack("abcdefghijk", "A video", "A channel"),
         positionMs = 10_000, lengthMs = 60_000, playing = true, muted = false, rate = 1.5f, aspect = 16.0 / 9,
-        floats = true, lasts = true, next = emptyList(), at = 1_000,
+        floats = true, lasts = true, previous = emptyList(), next = emptyList(), at = 1_000,
     )
 
     @Test
@@ -20,23 +20,28 @@ class FocusPlaybackTest {
         assertEquals(10_000, video.positionAt(0))
     }
 
+    private fun leave(video: FocusPlaying?, wanted: Boolean = true, screenOff: Boolean = false, wasFloating: Boolean = false, soundOnly: Boolean = false) =
+        focusLeave(video, wanted, screenOff, wasFloating, soundOnly)
+
     @Test
-    fun aLockedPhoneKeepsTheSound() {
-        assertEquals(FocusLeave.Sound, focusLeave(video, wasPlaying = true, screenOff = true, wasFloating = false))
-        assertEquals(FocusLeave.Sound, focusLeave(video, wasPlaying = true, screenOff = true, wasFloating = true))
+    fun aLockedPhoneAndALeftAppPlayOn() {
+        assertEquals(FocusLeave.Stay, leave(video, screenOff = true))
+        assertEquals(FocusLeave.Stay, leave(video, screenOff = true, wasFloating = true))
+        assertEquals(FocusLeave.Stay, leave(video.copy(floats = false)))
     }
 
     @Test
-    fun closingTheFloatingWindowPauses() {
-        assertEquals(FocusLeave.Pause, focusLeave(video, wasPlaying = true, screenOff = false, wasFloating = true))
+    fun closingTheFloatingWindowPausesButItsSoundOnlyButtonDoesNot() {
+        assertEquals(FocusLeave.Pause, leave(video, wasFloating = true))
+        assertEquals(FocusLeave.Stay, leave(video, wasFloating = true, soundOnly = true))
     }
 
     @Test
     fun aPausedMutedOrSwitchedOffVideoStaysSilent() {
-        assertEquals(FocusLeave.Nothing, focusLeave(video, wasPlaying = false, screenOff = true, wasFloating = false))
-        assertEquals(FocusLeave.Nothing, focusLeave(null, wasPlaying = true, screenOff = true, wasFloating = false))
-        assertEquals(FocusLeave.Pause, focusLeave(video.copy(muted = true), wasPlaying = true, screenOff = true, wasFloating = false))
-        assertEquals(FocusLeave.Pause, focusLeave(video.copy(lasts = false), wasPlaying = true, screenOff = true, wasFloating = false))
+        assertEquals(FocusLeave.Nothing, leave(video, wanted = false, screenOff = true))
+        assertEquals(FocusLeave.Nothing, leave(null, screenOff = true))
+        assertEquals(FocusLeave.Pause, leave(video.copy(muted = true), screenOff = true))
+        assertEquals(FocusLeave.Pause, leave(video.copy(lasts = false), screenOff = true))
     }
 
     @Test

@@ -1,20 +1,36 @@
 #!/usr/bin/env bash
-# Tries the Focus Feed's app side on an emulator: floating window, sound in a locked phone, saved files.
+# Tries the Focus Feed's app side on an emulator: playing on out of sight, the phone's controls, the floating window,
+# the server's sound as the fallback, saved files.
 set -u
 PKG=$1
+TRY=dev.hermeskotlin.android.TRY
 bad=0
-say() { echo "::group::$1"; }
-end() { echo "::endgroup::"; }
+say() { echo; echo "$1"; }
 check() { if [ "$2" = yes ]; then echo "PASS  $1"; else echo "FAIL  $1"; bad=$((bad + 1)); fi; }
-order() { curl -s "http://localhost:8000/order?$1" >/dev/null; sleep 2; }
-heard() { curl -s http://localhost:8000/heard; }
-pinned() { adb shell dumpsys activity activities | grep -q 'mode=pinned\|windowingMode=pinned' && echo yes || echo no; }
-session() { adb shell dumpsys media_session | grep -A12 "FocusFeed" | grep -m1 -o 'state=PlaybackState {state=[A-Z0-9()]*, position=[0-9]*'; }
-sounds() { session | grep -q 'PLAYING\|state=3' && echo yes || echo no; }
+get() { curl -s "http://localhost:8000/$1"; }
+order() { curl -s -G "http://localhost:8000/order" --data-urlencode "$1" >/dev/null; sleep 2; }
+heard() { get heard; }
+has() { grep -q "$1" <<<"$2" && echo yes || echo no; }
+is() { [ "$1" = "$2" ] && echo yes || echo no; }
+pinned() { adb shell dumpsys activity activities | grep -q 'mode=pinned' && echo yes || echo no; }
+# The phone's own view of what plays.
+session() { adb shell dumpsys media_session | grep -A14 "FocusFeed $PKG" | tr -d '\r'; }
+state() { session | grep -m1 -o 'state=PlaybackState {state=[A-Z]*' | grep -o '[A-Z]*$'; }
+title() { session | grep -m1 -o 'description=[^,]*' | cut -d= -f2; }
+# Whether the page's video really runs: its own clock, twice.
+runs() { local a b; a=$(get 'now?t'); sleep 4; b=$(get 'now?t'); python3 -c "print('yes' if 2.5 < $b - $a < 8 else 'no')" 2>/dev/null || echo no; }
+tried() { adb shell am broadcast -a $TRY -p "$PKG" "$@" >/dev/null; sleep 2; }
 button() { adb shell am broadcast -a dev.hermeskotlin.focusfeed.BUTTON -p "$PKG" --es what "$1" >/dev/null; sleep 2; }
-front() { adb shell am start -n "$PKG/dev.hermeskotlin.android.FocusFeedTryActivity" >/dev/null; sleep 4; }
-# The place a page was told to go on from when the sound was handed back.
-back() { grep '"on": false' <<<"$1" | grep -o '"t": [0-9.]*' | tail -1 | grep -o '[0-9.]*'; }
+key() { adb shell cmd media_session dispatch "$1" >/dev/null; sleep 2; }
+front() { adb shell am start -n "$PKG/dev.hermeskotlin.android.FocusFeedTryActivity" >/dev/null 2>&1; sleep 4; }
+home() { adb shell input keyevent HOME; sleep 3; }
+lock() { adb shell input keyevent SLEEP; sleep 3; }
+look() { adb shell input keyevent WAKEUP; sleep 3; }
+unlock() { look; adb shell wm dismiss-keyguard; sleep 1; adb shell input text 1234; adb shell input keyevent ENTER; sleep 4; }
+locked() { adb shell dumpsys window | grep -q 'isKeyguardShowing=true\|mShowingLockscreen=true\|mDreamingLockscreen=true' && echo yes || echo no; }
+screen() { adb shell uiautomator dump --windows /sdcard/w.xml >/dev/null 2>&1 || adb shell uiautomator dump /sdcard/w.xml >/dev/null 2>&1; adb shell cat /sdcard/w.xml; }
+# The middle of the first thing on the screen with this name.
+spot() { grep -o "<node[^>]*content-desc=\"$1\"[^>]*" <<<"$2" | head -1 | grep -o 'bounds="[^"]*"' | grep -o '[0-9]*' | tr '\n' ' ' | awk 'NF>=4 {print int(($1+$3)/2), int(($2+$4)/2)}'; }
 # Where the floating window is, in whichever way this Android writes it.
 place() { adb shell dumpsys activity activities | python3 -c '
 import re, sys
@@ -27,77 +43,89 @@ for i, x in enumerate(l):
             if 100 < a[2] - a[0] < 1000 and a[3] - a[1] > 50: print(*a); sys.exit()'; }
 # Whether the app is what the user looks at.
 shown() { adb shell dumpsys activity activities | grep -m1 'topResumedActivity\|ResumedActivity' | grep -q FocusFeedTry && echo yes || echo no; }
-has() { grep -q "$1" <<<"$2" && echo yes || echo no; }
 
 adb root >/dev/null; sleep 3; adb wait-for-device
-adb shell settings put global window_animation_scale 1
 adb shell settings put system screen_off_timeout 600000
+adb shell locksettings set-pin 1234
 adb shell am start -n "$PKG/dev.hermeskotlin.android.FocusFeedTryActivity" --es url http://10.0.2.2:8000/ ; sleep 15
-echo "at the start: $(heard)"
+echo "at the start: $(heard)"; check "the video plays" "$(runs)"
+check "the controls are there while the app is in front" "$(is "$(state)" PLAYING)"
+echo "$(session)"
+
+say "Left without the floating window"
+order '{"set": {"float": false}}'; home; heard
+check "no floating window" "$(is "$(pinned)" no)"; check "the app is not in front" "$(is "$(shown)" no)"
+check "the page isn't told it is hidden" "$(is "$(get 'now?hidden')" False)"; check "the video plays on" "$(runs)"
+sleep 60; check "still a minute later" "$(runs)"; check "the controls say so" "$(is "$(state)" PLAYING)"
+key pause; check "pause" "$(is "$(get 'now?state')" 2)"; check "the controls say so too" "$(is "$(state)" PAUSED)"
+key play; check "play, with the app out of sight" "$(runs)"
+key next; sleep 2; check "next" "$(is "$(get 'now?id')$(title)" "cccccccccccVideo C")"; check "and it plays" "$(runs)"
+key previous; key previous; sleep 2; check "previous, twice" "$(is "$(get 'now?id')$(title)" "aaaaaaaaaaaVideo A")"; check "and it plays" "$(runs)"
+tried --el seek 100000; T=$(get 'now?t'); check "the bar: to 100 s (now $T)" "$(python3 -c "print('yes' if 100 <= $T < 108 else 'no')")"
+adb shell cmd statusbar expand-notifications; sleep 3; S=$(screen); for n in Previous Pause Next; do check "the card has $n" "$([ -n "$(spot $n "$S")" ] && echo yes || echo no)"; done
+check "and a bar" "$(has 'class="android.widget.SeekBar"' "$S")"; check "and the title" "$(has 'text="Video A"' "$S")"; adb shell cmd statusbar collapse; sleep 1
+
+say "Then locked, with a PIN"
+lock; check "it plays on" "$(runs)"; sleep 45; check "still after 45 seconds" "$(runs)"
+look; check "the phone is locked" "$(locked)"; S=$(screen); X=$(spot Pause "$S"); echo "Pause at $X"; check "the card is on the lock screen" "$([ -n "$X" ] && echo yes || echo no)"
+if [ -n "$X" ]; then adb shell input tap $X; sleep 3; check "its Pause works without unlocking" "$(is "$(get 'now?state')$(locked)" 2yes)"; X=$(spot Play "$(screen)"); adb shell input tap $X; sleep 3; check "its Play too" "$(runs)"; fi
+unlock; check "unlocked" "$(is "$(locked)" no)"; heard
+
+say "Locked from the app itself, five times"
+front; order '{"set": {"float": true}}'
+for n in 1 2 3 4 5; do lock; check "lock $n" "$(runs)"; unlock; done
+check "no floating window came of it" "$(is "$(pinned)" no)"; check "and it plays in the app" "$(runs)"
+
+say "Locked in full screen"
+adb shell input tap 500 1200; sleep 4; check "it fills the screen" "$(is "$(get 'now?full')" True)"
+lock; sleep 6; check "the sound goes on" "$(runs)"; unlock; heard; check "and in the app again" "$(runs)"
 
 say "Home button: floating window"
-adb shell input keyevent HOME; sleep 4
-H=$(heard); echo "$H"; check "leaving the app opens the floating window" "$(pinned)"; check "the page is told" "$(has '"float", "on": true' "$H")"
-button toggle; check "its Pause button" "$(has pause "$(heard)")"
-button toggle; check "its Play button" "$(has play "$(heard)")"
-button next; check "its Next button" "$(has next "$(heard)")"
-adb shell dumpsys activity activities | grep -i 'pictureInPictureArgs\|PictureInPictureParams' | head -3
-end
+front; heard >/dev/null; home
+H=$(heard); echo "$H"; check "leaving the app opens the floating window" "$(pinned)"; check "the page is told" "$(has '"float", "on": true' "$H")"; check "it plays" "$(runs)"
+sleep 20; check "the window stays by itself" "$(pinned)"; check "and plays" "$(runs)"
+button toggle; check "its Pause button" "$(is "$(get 'now?state')" 2)"
+button toggle; check "its Play button" "$(runs)"
+A=$(get 'now?id'); button next; check "its Next button" "$([ "$A" != "$(get 'now?id')" ] && echo yes || echo no)"
+key previous; check "previous from the controls" "$(is "$A" "$(get 'now?id')")"
+key pause; check "pause from the controls" "$(is "$(get 'now?state')" 2)"; key play; check "play from the controls" "$(runs)"
+tried --el seek 50000; T=$(get 'now?t'); check "the bar: to 50 s (now $T)" "$(python3 -c "print('yes' if 50 <= $T < 58 else 'no')")"
+lock; check "locked while floating: it plays on" "$(runs)"; unlock; check "the window is back" "$(pinned)"; check "and plays" "$(runs)"
+button sound; sleep 3; check "Sound only: the window has gone" "$(is "$(pinned)" no)"; check "the sound goes on" "$(runs)"
 
-say "Locked while floating"
-adb shell input keyevent SLEEP; sleep 6
-A=$(session); sleep 6; B=$(session); echo "$A / $B"; check "the sound goes on" "$(sounds)"; echo "$(heard)"
-adb shell input keyevent WAKEUP; sleep 1; adb shell wm dismiss-keyguard; sleep 4
-H=$(heard); echo "$H"; T1=$(back "$H"); check "unlocked: back to the video" "$(has '"on": false' "$H")"; check "the sound has ended" "$([ "$(sounds)" = no ] && echo yes || echo no)"
-end
-
-say "Opened again, then locked"
-front; echo "$(heard)"; check "no floating window any more" "$([ "$(pinned)" = no ] && echo yes || echo no)"
-adb shell input keyevent SLEEP; sleep 5; echo "$(session)"; check "the sound goes on" "$(sounds)"
-sleep 40; echo "$(session)"; check "still after 45 seconds" "$(sounds)"
-adb shell dumpsys activity services "$PKG" | grep -i 'FocusSoundService\|isForeground' | head -4
-adb shell input keyevent WAKEUP; sleep 1; adb shell wm dismiss-keyguard; sleep 4
-H=$(heard); echo "$H"; T2=$(back "$H"); check "unlocked: the video goes on from where the sound was ($T1 s, 45 s later $T2 s)" "$(python3 -c "print('yes' if 40 < float('${T2:-0}') - float('${T1:-999}') < 90 else 'no')")"
-end
-
-say "Sound only"
-adb shell input keyevent HOME; sleep 4; check "floating" "$(pinned)"
-button sound; sleep 3; echo "$(session)"; check "the sound alone" "$(sounds)"; check "the window has gone" "$([ "$(pinned)" = no ] && echo yes || echo no)"
-adb shell cmd media_session dispatch next; sleep 4; adb shell dumpsys media_session | grep -A14 FocusFeed | grep -i 'description\|metadata'; check "next on the lock screen's controls" "$(has bbbbbbbbbbb "$(heard)")"
-adb shell cmd media_session dispatch pause; sleep 2; check "pause there" "$([ "$(sounds)" = no ] && echo yes || echo no)"
-adb shell cmd media_session dispatch play; sleep 2; check "play there" "$(sounds)"
-front; check "it stays when the app opens" "$(sounds)"; heard
-order '%7B%22op%22%3A%22video%22%7D'; H=$(heard); echo "$H"; check "Show the video" "$(has '"on": false' "$H")"; check "the sound has ended" "$([ "$(sounds)" = no ] && echo yes || echo no)"
-end
-
-say "The floating window's cross"
-order '%7B%22op%22%3A%22play%22%7D'; order '%7B%22op%22%3A%22float%22%7D'; sleep 2; check "the page's own button floats it" "$(pinned)"; heard
-B=$(place); echo "at $B"; set -- $B
-if [ $# -lt 4 ]; then check "the floating window's place was found" no; adb shell dumpsys activity activities | grep -A12 pinned | head -40
+say "The floating window's own buttons"
+front; order '{"op": "float"}'; sleep 2; check "the page's own button floats it" "$(pinned)"; B=$(place); echo "at $B"; set -- $B
+if [ $# -lt 4 ]; then check "the floating window's place was found" no
 else
-  cx=$((($1 + $3) / 2)) cy=$((($2 + $4) / 2)); heard >/dev/null
-  # The menu's middle button makes it large again.
+  cx=$((($1 + $3) / 2)) cy=$((($2 + $4) / 2))
   adb shell input tap $cx $cy; sleep 1; adb shell input tap $cx $cy; sleep 4
-  H=$(heard); echo "$H"; check "its full screen button opens the app" "$([ "$(pinned)" = no ] && shown)"; check "and the video plays on" "$([ "$(has pause "$H")" = no ] && echo yes || echo no)"
-  order '%7B%22op%22%3A%22play%22%7D'; order '%7B%22op%22%3A%22float%22%7D'; sleep 3; set -- $(place); echo "at $*"
-  adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2)); sleep 1
-  adb shell uiautomator dump --windows /sdcard/w.xml >/dev/null 2>&1 || adb shell uiautomator dump /sdcard/w.xml >/dev/null 2>&1
-  X=$(adb shell cat /sdcard/w.xml | grep -o '<node[^>]*content-desc="Close"[^>]*' | head -1 | grep -o 'bounds="[^"]*"' | grep -o '[0-9]*' | tr '\n' ' '); echo "cross at $X"; set -- $X; heard >/dev/null
-  if [ $# -lt 4 ]; then check "the cross was found" no
+  check "its full screen button opens the app" "$([ "$(pinned)" = no ] && shown)"; check "and the video plays on" "$(runs)"
+  order '{"op": "float"}'; sleep 3; set -- $(place); echo "at $*"
+  adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2)); sleep 1; X=$(spot Close "$(screen)"); echo "cross at $X"
+  if [ -z "$X" ]; then check "the cross was found" no
   else
     # Its menu goes by itself; then the first tap only brings it back.
-    for i in 1 2; do [ "$(pinned)" = yes ] && { adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2)); sleep 1; }; done; sleep 4
-    H=$(heard); echo "$H"; check "closed by its cross, the app stays away" "$([ "$(pinned)" = no ] && [ "$(shown)" = no ] && echo yes || echo no)"; check "and paused" "$(has pause "$H")"; check "no sound goes on" "$([ "$(sounds)" = no ] && echo yes || echo no)"
+    for i in 1 2; do [ "$(pinned)" = yes ] && { adb shell input tap $X; sleep 1; }; done; sleep 4
+    check "closed by its cross, the app stays away" "$([ "$(pinned)" = no ] && is "$(shown)" no)"; check "and paused" "$(is "$(get 'now?state')" 2)"; check "the controls have gone" "$(is "$(state)" "")"
   fi
 fi
-end
+
+say "When the page can't play on, the server's sound does"
+front; order '{"what": "play"}'; order '{"set": {"float": false}}'; get asked >/dev/null; heard >/dev/null; adb shell input keyevent HOME; order '{"what": "stuck", "on": true}'; sleep 8
+H=$(heard); echo "$H"; check "the sound comes from the server" "$(has '"ev": "sound", "on": true' "$H")"; check "the controls say it plays" "$(is "$(state)" PLAYING)"
+order '{"what": "stuck", "on": false}'; heard >/dev/null; front; H=$(heard); echo "$H"; check "back in the app: back to the video" "$(has '"ev": "sound", "on": false.*"playing": true' "$H")"; check "which plays" "$(runs)"
+get 'refuse?on' >/dev/null; get asked >/dev/null; adb shell input keyevent HOME; order '{"what": "stuck", "on": true}'; sleep 12
+N=$(get asked); check "refused: asked once, not again and again ($N)" "$(is "$N" 1)"; echo "$(session)"; check "the card says why" "$(has 'YouTube refuses' "$(session)")"; check "and is paused" "$(is "$(state)" PAUSED)"
+order '{"what": "stuck", "on": false}'; heard >/dev/null; key play; check "its Play goes back to the video" "$(runs)"; front; H=$(heard); echo "$H"; check "the reason is said in the app" "$(has sorry "$H")"; get 'refuse?off' >/dev/null
+
+say "Closed in the page"
+order '{"op": "none"}'; sleep 1; order '{"what": "pause"}'; adb shell dumpsys activity services "$PKG" | grep -c 'FocusSoundService'
+heard >/dev/null
 
 say "A saved file"
-front; heard >/dev/null
-order '%7B%22op%22%3A%22save%22%2C%22key%22%3A%22k%22%2C%22path%22%3A%22%2Fapi%2Fsave%2Faaaaaaaaaaa%2Fm4a%2Ffile%22%2C%22name%22%3A%22Test%20sound.m4a%22%2C%22mime%22%3A%22audio%2Fmp4%22%7D'; sleep 8
+order '{"op": "save", "key": "k", "path": "/api/save/aaaaaaaaaaa/m4a/file", "name": "Test sound.m4a", "mime": "audio/mp4"}'; sleep 8
 heard; adb shell ls -la '"/sdcard/Download/Focus Feed/"'; check "in Downloads" "$(adb shell ls '"/sdcard/Download/Focus Feed/"' | grep -q 'Test sound.m4a' && echo yes || echo no)"
-end
 
-say "Log"; adb logcat -d | grep -i 'FocusSound\|FocusPlayer\|FATAL\|AndroidRuntime' | tail -40; end
+say "Log"; adb logcat -d | grep -E 'FocusSound|FocusPlayer|FATAL EXCEPTION|has died' | grep -v 'ActivityManager.*Allowed' | cut -c1-220 | tail -70
 echo "failed: $bad"
 [ "$bad" = 0 ]
