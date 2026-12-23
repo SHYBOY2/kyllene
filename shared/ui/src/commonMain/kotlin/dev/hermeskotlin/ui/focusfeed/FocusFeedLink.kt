@@ -58,28 +58,42 @@ internal fun subredditFromUrl(link: String): String? {
     return name
 }
 
-/**
- * Checks whether a main-frame link inside the subreddit-only Focus Feed viewer is allowed.
- * Keeps browsing inside [allowedSubs] and blocks r/all, r/popular, the home feed, and unlisted subreddits.
- */
-internal fun isAllowedRedditSub(link: String, allowedSubs: Set<String>): Boolean {
-    val scheme = link.substringBefore(':').lowercase()
-    if (scheme != "https" && scheme != "http") return false
-    val host = focusFeedLinkHost(link)
-    val allowed = allowedSubs.map { it.lowercase() }.toSet()
-    if (isRedditHost(host)) {
-        val parts = pathOf(link).split('/').filter { it.isNotEmpty() }
-        if (parts.isEmpty()) return false // Reddit home feed
-        val first = parts[0].lowercase()
-        if (first == "r") {
-            val sub = parts.getOrNull(1)?.lowercase() ?: return false
-            if (sub in BLOCKED_SUBREDDITS) return false
-            return sub in allowed
-        }
-        return first in setOf("comments", "gallery", "media", "video", "poll", "s")
-    }
-    return host == "redd.it" || host.endsWith(".redd.it") ||
-        host == "redditstatic.com" || host.endsWith(".redditstatic.com") ||
-        host == "redditmedia.com" || host.endsWith(".redditmedia.com") ||
-        host == "imgur.com" || host.endsWith(".imgur.com")
+/** What happens to a link tapped on Reddit's own site in the feed. */
+internal enum class RedditStep {
+    /** Reddit pages that belong here: the user's subreddits, searches, and any post, wherever it was found. */
+    Stay,
+
+    /** The site a post links to: opens over Reddit. */
+    Outside,
+
+    /** The home feed, r/all, r/popular, other people's subreddits and profiles, sign-in: kept shut. */
+    Locked,
+
+    /** Not a web page, like the calls that open Reddit's app. */
+    Ignored,
 }
+
+private val REDDIT_POST_PAGES = setOf("comments", "gallery", "media", "video", "poll", "s", "search")
+private val REDDIT_MEDIA_HOSTS = listOf("redd.it", "redditstatic.com", "redditmedia.com", "imgur.com")
+
+/** Posts and searches are open whatever subreddit they are from, or a search would lead nowhere; only feeds are locked to [allowedSubs]. */
+internal fun redditStep(link: String, allowedSubs: Set<String>): RedditStep {
+    val scheme = link.substringBefore(':').lowercase()
+    if (scheme != "https" && scheme != "http") return RedditStep.Ignored
+    val host = focusFeedLinkHost(link)
+    if (REDDIT_MEDIA_HOSTS.any { host == it || host.endsWith(".$it") }) return RedditStep.Stay
+    if (!isRedditHost(host) || host == "out.reddit.com") return RedditStep.Outside
+    val parts = pathOf(link).split('/').filter { it.isNotEmpty() }.map { it.lowercase() }
+    val open = when (parts.firstOrNull()) {
+        null -> false
+        "r" -> parts.getOrNull(2) in setOf("comments", "s") ||
+            parts.getOrNull(1).let { sub -> sub != null && sub !in BLOCKED_SUBREDDITS && allowedSubs.any { it.equals(sub, ignoreCase = true) } }
+        "user", "u" -> parts.getOrNull(2) == "comments" && parts.size > 3
+        else -> parts[0] in REDDIT_POST_PAGES
+    }
+    return if (open) RedditStep.Stay else RedditStep.Locked
+}
+
+/** Scheme, host and port of [link], the way a page's origin is written. */
+internal fun focusFeedSite(link: String): String =
+    link.substringBefore("://") + "://" + link.substringAfter("://").takeWhile { it !in "/?#\\" }.substringAfterLast('@')

@@ -6,7 +6,7 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
-import android.graphics.Color
+import android.graphics.Bitmap
 import android.net.Uri
 import android.view.ViewGroup
 import android.webkit.WebResourceRequest
@@ -39,7 +39,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.webkit.ProfileStore
-import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.composables.icons.lucide.ArrowLeft
@@ -78,8 +77,8 @@ private fun parseAllowedSubs(rawJson: String?, currentSub: String): Set<String> 
 
 /**
  * The feed in a WebView. Videos can fill the screen, web pages (a Hacker News article) open over the feed, which
- * stays as it was underneath, subreddit links reuse one subreddit-locked WebView inside Focus Feed, and YouTube and
- * X links go to their own apps, where the user is signed in.
+ * stays as it was underneath, and YouTube and X links go to their own apps, where the user is signed in. Reddit's own
+ * site shows in the window the feed draws for it, see [RedditWindow].
  */
 @Composable
 actual fun FocusFeedPage(url: String, onClose: () -> Unit) {
@@ -89,46 +88,67 @@ actual fun FocusFeedPage(url: String, onClose: () -> Unit) {
     var reading by remember { mutableStateOf<ReadPage?>(null) }
     var redditPane by remember { mutableStateOf<RedditPane?>(null) }
     val currentRedditPane by rememberUpdatedState(redditPane)
+
+    fun showLocked() = Toast.makeText(context, "Only your subreddits open here. Add this one to read it.", Toast.LENGTH_SHORT).show()
+
+    // An article that a post links to opens over Reddit; YouTube and X go to their apps, as from the feed.
+    fun openOutside(link: String) {
+        when (focusFeedLink(link, url)) {
+            FocusFeedLink.YouTube -> context.openInApp(YOUTUBE_APP, link) { links.openUri(link) }
+            FocusFeedLink.X -> context.openInApp(X_APP, link) { links.openUri(link) }
+            FocusFeedLink.Page -> reading = ReadPage(link, filtered = false)
+            FocusFeedLink.Feed, FocusFeedLink.Other -> Unit
+        }
+    }
+
+    val window = remember(context) {
+        RedditWindow(feedWebView(context, video, profile = READER_PROFILE), onLocked = ::showLocked, onOutside = ::openOutside)
+    }
+    // The viewer for links to Reddit outside that window; most visits never need it.
     val redditView = remember(context) {
-        feedWebView(context, video, profile = READER_PROFILE).apply {
-            setBackgroundColor(Color.parseColor("#0F0F0F"))
-            if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
-                WebSettingsCompat.setAlgorithmicDarkeningAllowed(settings, true)
-            }
-            webViewClient = object : WebViewClient() {
-                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                    val link = request.url.toString()
-                    val active = currentRedditPane ?: return true
-                    val allowed = isAllowedRedditSub(link, active.allowedSubs)
-                    if (!allowed && request.isForMainFrame) {
-                        Toast.makeText(context, "Locked to your subreddits", Toast.LENGTH_SHORT).show()
-                        return true
-                    }
-                    if (!allowed) return false
-                    if (request.isForMainFrame) {
+        lazy(LazyThreadSafetyMode.NONE) {
+            feedWebView(context, video, profile = READER_PROFILE).apply {
+                prepareRedditView(this)
+                webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                        val link = request.url.toString()
+                        val active = currentRedditPane ?: return true
+                        if (!request.isForMainFrame) return !link.startsWith("http")
+                        when (redditStep(link, active.allowedSubs)) {
+                            RedditStep.Stay -> Unit
+                            RedditStep.Outside -> {
+                                openOutside(link)
+                                return true
+                            }
+                            RedditStep.Locked -> {
+                                showLocked()
+                                return true
+                            }
+                            RedditStep.Ignored -> return true
+                        }
                         val sub = subredditFromUrl(link)
                         if (sub != null && sub != active.currentSub) {
                             redditPane = active.copy(url = link, currentSub = sub)
                         }
+                        return false
                     }
-                    return false
-                }
 
-                override fun onPageCommitVisible(view: WebView, url: String?) {
-                    view.evaluateJavascript(REDDIT_DARK_JS, null)
-                }
-
-                override fun onPageFinished(view: WebView, url: String?) {
-                    view.evaluateJavascript(REDDIT_DARK_JS, null)
-                }
-
-                override fun doUpdateVisitedHistory(view: WebView, visited: String?, isReload: Boolean) {
-                    val active = currentRedditPane ?: return
-                    if (!visited.isNullOrEmpty()) {
-                        val sub = subredditFromUrl(visited) ?: active.currentSub
-                        redditPane = active.copy(url = visited, currentSub = sub)
+                    override fun onPageCommitVisible(view: WebView, url: String?) {
+                        view.evaluateJavascript(REDDIT_DARK_JS, null)
                     }
-                    view.evaluateJavascript(REDDIT_DARK_JS, null)
+
+                    override fun onPageFinished(view: WebView, url: String?) {
+                        view.evaluateJavascript(REDDIT_DARK_JS, null)
+                    }
+
+                    override fun doUpdateVisitedHistory(view: WebView, visited: String?, isReload: Boolean) {
+                        val active = currentRedditPane ?: return
+                        if (!visited.isNullOrEmpty()) {
+                            val sub = subredditFromUrl(visited) ?: active.currentSub
+                            redditPane = active.copy(url = visited, currentSub = sub)
+                        }
+                        view.evaluateJavascript(REDDIT_DARK_JS, null)
+                    }
                 }
             }
         }
@@ -139,7 +159,10 @@ actual fun FocusFeedPage(url: String, onClose: () -> Unit) {
             settings.userAgentString = "${settings.userAgentString} FocusFeedApp/2"
             // The tap that opens a video was on the feed, not on the player inside it.
             settings.mediaPlaybackRequiresUserGesture = false
+            window.attach(this, focusFeedSite(url))
             webViewClient = object : WebViewClient() {
+                override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) = window.leave()
+
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                     if (!request.isForMainFrame) return false
                     val link = request.url.toString()
@@ -153,7 +176,7 @@ actual fun FocusFeedPage(url: String, onClose: () -> Unit) {
                                 view.evaluateJavascript("localStorage.getItem('ff.rdallowed')") { raw ->
                                     val pane = RedditPane(link, sub, parseAllowedSubs(raw, sub))
                                     redditPane = pane
-                                    redditView.loadUrl(link)
+                                    redditView.value.loadUrl(link)
                                 }
                             } else {
                                 view.evaluateJavascript("localStorage.getItem('ff.filter')") { on ->
@@ -169,29 +192,38 @@ actual fun FocusFeedPage(url: String, onClose: () -> Unit) {
             loadUrl(url)
         }
     }
-    DisposableEffect(feed, redditView) {
+    DisposableEffect(window.visible) {
+        video.page = if (window.visible) window.view else feed
+        onDispose { video.leave() }
+    }
+    DisposableEffect(feed, redditView, window) {
         onDispose {
             video.leave()
-            redditView.destroy()
+            if (redditView.isInitialized()) redditView.value.destroy()
+            window.view.destroy()
             feed.destroy()
         }
     }
     PlatformBackHandler(enabled = redditPane == null && reading == null) {
         when {
             video.showing -> video.leave()
+            window.stepBack() -> Unit
             feed.canGoBack() -> feed.goBack()
             else -> onClose()
         }
     }
     Box(Modifier.fillMaxSize().background(Theme[colors][background])) {
-        AndroidView(factory = { feed }, modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing))
+        Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+            AndroidView(factory = { feed }, modifier = Modifier.fillMaxSize())
+            with(window) { Content() }
+        }
         redditPane?.let { pane ->
             SubredditPane(
                 pane = pane,
-                view = redditView,
+                view = redditView.value,
                 video = video,
                 onClose = {
-                    redditView.stopLoading()
+                    redditView.value.stopLoading()
                     redditPane = null
                 },
                 onOpenExternal = { runCatching { links.openUri(pane.url) } },
@@ -372,7 +404,7 @@ private const val READER_PROFILE = "focus-feed-pages"
 private const val YOUTUBE_APP = "com.google.android.youtube"
 private const val X_APP = "com.twitter.android"
 
-private const val REDDIT_DARK_JS = """
+internal const val REDDIT_DARK_JS = """
 (function() {
   try {
     var root = document.documentElement;

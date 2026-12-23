@@ -53,18 +53,37 @@ class FocusFeedLinkTest {
         assertEquals(null, subredditFromUrl("https://www.reddit.com/r/popular/"))
         assertEquals(null, subredditFromUrl("https://www.reddit.com/"))
 
-        assertEquals(true, isAllowedRedditSub("https://www.reddit.com/r/artificial/", allowed))
-        assertEquals(true, isAllowedRedditSub("https://www.reddit.com/r/LocalLLaMA/comments/xyz/post/", allowed))
-        assertEquals(true, isAllowedRedditSub("https://www.reddit.com/comments/xyz/", allowed))
-        assertEquals(true, isAllowedRedditSub("https://v.redd.it/abcdef123/DASH_720.mp4", allowed))
-        assertEquals(true, isAllowedRedditSub("https://i.redd.it/photo.jpg", allowed))
+        fun step(link: String) = redditStep(link, allowed)
+        for (open in listOf(
+            "https://www.reddit.com/r/artificial/",
+            "https://www.reddit.com/r/LocalLLaMA/search/?q=gemma&sort=new&t=week&restrict_sr=1",
+            "https://www.reddit.com/search/?q=foldable%20phone&sort=top&t=year",
+            "https://www.reddit.com/r/funny/comments/xyz/post/",
+            "https://www.reddit.com/r/funny/s/AbCdEf",
+            "https://www.reddit.com/comments/xyz/",
+            "https://www.reddit.com/user/somebody/comments/xyz/post/",
+            "https://i.redd.it/photo.jpg",
+        )) assertEquals(RedditStep.Stay, step(open), open)
+        for (shut in listOf(
+            "https://www.reddit.com/",
+            "https://www.reddit.com/?feed=home",
+            "https://www.reddit.com/r/all/",
+            "https://www.reddit.com/r/popular/",
+            "https://www.reddit.com/r/funny/",
+            "https://www.reddit.com/best/",
+            "https://www.reddit.com/login/",
+            "https://www.reddit.com/user/somebody/",
+        )) assertEquals(RedditStep.Locked, step(shut), shut)
+        assertEquals(RedditStep.Outside, step("https://example.com/article"))
+        assertEquals(RedditStep.Outside, step("https://notreddit.com/r/artificial/"))
+        assertEquals(RedditStep.Outside, step("https://out.reddit.com/t3_abc?url=https%3A%2F%2Fexample.com"))
+        assertEquals(RedditStep.Ignored, step("reddit://reddit/r/artificial"))
+        assertEquals(RedditStep.Ignored, step("intent://www.reddit.com/r/artificial#Intent;end"))
+    }
 
-        assertEquals(false, isAllowedRedditSub("https://www.reddit.com/", allowed))
-        assertEquals(false, isAllowedRedditSub("https://www.reddit.com/r/all/", allowed))
-        assertEquals(false, isAllowedRedditSub("https://www.reddit.com/r/popular/", allowed))
-        assertEquals(false, isAllowedRedditSub("https://www.reddit.com/r/funny/", allowed))
-        assertEquals(false, isAllowedRedditSub("https://www.reddit.com/best/", allowed))
-        assertEquals(false, isAllowedRedditSub("reddit://reddit/r/artificial", allowed))
-        assertEquals(false, isAllowedRedditSub("https://example.com/article", allowed))
+    @Test
+    fun siteIsWhatAPageCallsItsOrigin() {
+        assertEquals("https://gateway.example:8444", focusFeedSite(feed))
+        assertEquals("https://[fd00::1]:8444", focusFeedSite("https://[fd00::1]:8444/#top"))
     }
 }
