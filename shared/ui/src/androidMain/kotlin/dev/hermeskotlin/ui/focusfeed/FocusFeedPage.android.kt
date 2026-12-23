@@ -15,6 +15,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
+import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -132,13 +133,15 @@ private fun FocusFeed(url: String, onClose: () -> Unit) {
     }
 
     val window = remember(context) { RedditWindow({ feedWebView(context, video, profile = READER_PROFILE) }, ::openOutside) }
+    val player = remember(context, url) { (context.findActivity() as? ComponentActivity)?.let { FocusPlayer(it, focusFeedSite(url)) } }
     val feed = remember(url, life) {
         feedWebView(context, video).apply {
             // Tells the site it runs in this screen, which can open what it links to.
-            settings.userAgentString = "${settings.userAgentString} FocusFeedApp/2"
+            settings.userAgentString = "${settings.userAgentString} FocusFeedApp/3"
             // The tap that opens a video was on the feed, not on the player inside it.
             settings.mediaPlaybackRequiresUserGesture = false
             window.attach(this, focusFeedSite(url))
+            player?.attach(this)
             webViewClient = object : WebViewClient() {
                 override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) = window.leave()
 
@@ -191,6 +194,15 @@ private fun FocusFeed(url: String, onClose: () -> Unit) {
             }
             loadUrl(url)
         }
+    }
+    DisposableEffect(player) {
+        player?.begin()
+        onDispose { player?.end() }
+    }
+    val covered = pane != null || reading != null
+    DisposableEffect(player, covered) {
+        player?.covered = covered
+        onDispose {}
     }
     val site = window.visible?.view
     DisposableEffect(feed, site) {

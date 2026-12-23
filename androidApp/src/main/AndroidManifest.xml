@@ -16,6 +16,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <!-- A reply read aloud goes on with the screen off, like music (ReadAloudService). -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <!-- The sound of a Focus Feed video goes on with the screen off (FocusSoundService). -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- With Notifications anywhere, pick the ntfy stream up again after the phone restarts. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- The Sound phone tool: Do Not Disturb and the ringer, once the user grants Do Not Disturb access. -->
@@ -140,6 +142,7 @@
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
             android:exported="true"
             android:launchMode="singleTask"
+            android:supportsPictureInPicture="true"
             android:windowSoftInputMode="adjustResize">
             <!--
                 hermes://new-chat and new-chat-voice start a chat; voice-chat starts a voice conversation;
@@ -397,6 +400,12 @@
 
         <service
             android:name=".notify.ReadAloudService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+
+        <!-- The sound of a Focus Feed video while the phone is locked, or alone when the user wants just that. -->
+        <service
+            android:name="dev.hermeskotlin.ui.focusfeed.FocusSoundService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
 
