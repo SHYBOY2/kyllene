@@ -6,6 +6,7 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import android.graphics.Color
 import android.net.Uri
 import android.view.ViewGroup
 import android.webkit.WebResourceRequest
@@ -38,8 +39,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.webkit.ProfileStore
+import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import com.composables.icons.lucide.ArrowLeft
 import com.composables.icons.lucide.ExternalLink
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.X
@@ -53,6 +56,7 @@ import dev.hermeskotlin.designsystem.typography
 import dev.hermeskotlin.ui.PlatformBackHandler
 import dev.hermeskotlin.ui.chat.BarButton
 import dev.hermeskotlin.ui.resources.Res
+import dev.hermeskotlin.ui.resources.common_back
 import dev.hermeskotlin.ui.resources.focus_feed_open_in_browser
 import dev.hermeskotlin.ui.resources.plugins_close_page
 import org.jetbrains.compose.resources.stringResource
@@ -87,6 +91,10 @@ actual fun FocusFeedPage(url: String, onClose: () -> Unit) {
     val currentRedditPane by rememberUpdatedState(redditPane)
     val redditView = remember(context) {
         feedWebView(context, video, profile = READER_PROFILE).apply {
+            setBackgroundColor(Color.parseColor("#0F0F0F"))
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+                WebSettingsCompat.setAlgorithmicDarkeningAllowed(settings, true)
+            }
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                     val link = request.url.toString()
@@ -106,12 +114,21 @@ actual fun FocusFeedPage(url: String, onClose: () -> Unit) {
                     return false
                 }
 
+                override fun onPageCommitVisible(view: WebView, url: String?) {
+                    view.evaluateJavascript(REDDIT_DARK_JS, null)
+                }
+
+                override fun onPageFinished(view: WebView, url: String?) {
+                    view.evaluateJavascript(REDDIT_DARK_JS, null)
+                }
+
                 override fun doUpdateVisitedHistory(view: WebView, visited: String?, isReload: Boolean) {
                     val active = currentRedditPane ?: return
                     if (!visited.isNullOrEmpty()) {
                         val sub = subredditFromUrl(visited) ?: active.currentSub
                         redditPane = active.copy(url = visited, currentSub = sub)
                     }
+                    view.evaluateJavascript(REDDIT_DARK_JS, null)
                 }
             }
         }
@@ -215,6 +232,11 @@ private fun SubredditPane(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             BarButton(Lucide.X, stringResource(Res.string.plugins_close_page), onClick = onClose)
+            BarButton(
+                Lucide.ArrowLeft,
+                stringResource(Res.string.common_back),
+                onClick = { if (view.canGoBack()) view.goBack() else onClose() },
+            )
             Text(
                 "r/${pane.currentSub}",
                 style = Theme[typography][body],
@@ -349,3 +371,49 @@ private fun Context.findActivity(): Activity? = when (this) {
 private const val READER_PROFILE = "focus-feed-pages"
 private const val YOUTUBE_APP = "com.google.android.youtube"
 private const val X_APP = "com.twitter.android"
+
+private const val REDDIT_DARK_JS = """
+(function() {
+  try {
+    var root = document.documentElement;
+    if (!root) return;
+    root.classList.remove('theme-light');
+    root.classList.add('theme-dark');
+    root.style.colorScheme = 'dark';
+    var id = 'ff-reddit-dark';
+    if (!document.getElementById(id)) {
+      var st = document.createElement('style');
+      st.id = id;
+      st.textContent = [
+        ':root, html, body { color-scheme: dark !important; background: #0f0f0f !important; color: #f1f1f1 !important;',
+        '  --color-neutral-background: #0f0f0f !important;',
+        '  --color-neutral-background-strong: #0f0f0f !important;',
+        '  --color-neutral-background-medium: #161618 !important;',
+        '  --color-neutral-background-weak: #161618 !important;',
+        '  --color-neutral-background-hover: #222226 !important;',
+        '  --color-neutral-content: #f1f1f1 !important;',
+        '  --color-neutral-content-strong: #ffffff !important;',
+        '  --color-neutral-content-weak: #a1a1aa !important;',
+        '  --color-neutral-border: #27272a !important;',
+        '  --color-neutral-border-weak: #27272a !important;',
+        '  --color-ui-canvas: #0f0f0f !important; }',
+        'body { margin-top: 0 !important; padding-top: 0 !important; }',
+        'shreddit-header, reddit-header-small, reddit-header-large, shreddit-top-bar, header.v2, #header-container { display: none !important; height: 0 !important; }',
+        'shreddit-ad-post, ad-event-tracker, [promoted], [data-testid="ad-slot"] { display: none !important; }',
+        'xpromo-app-selector, xpromo-bottom-sheet, shreddit-async-loader[bundlename*="xpromo"], shreddit-async-loader[bundlename*="app_selector"], shreddit-experience-tree, a[href*="open_in_app"], faceplate-tracker[noun="get_app_button"] { display: none !important; }',
+        'shreddit-app { --shreddit-header-height: 0px !important; }'
+      ].join(' ');
+      (document.head || root).appendChild(st);
+    }
+    var obsKey = '__ffObs';
+    if (!window[obsKey] && document.body) {
+      window[obsKey] = new MutationObserver(function() {
+        document.querySelectorAll('shreddit-ad-post, xpromo-bottom-sheet, xpromo-app-selector, reddit-header-small, reddit-header-large, shreddit-header').forEach(function(el) {
+          el.style.setProperty('display', 'none', 'important');
+        });
+      });
+      window[obsKey].observe(document.body, { childList: true, subtree: true });
+    }
+  } catch (e) {}
+})();
+"""
