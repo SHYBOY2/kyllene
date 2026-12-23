@@ -86,4 +86,16 @@ class FocusFeedLinkTest {
         assertEquals("https://gateway.example:8444", focusFeedSite(feed))
         assertEquals("https://[fd00::1]:8444", focusFeedSite("https://[fd00::1]:8444/#top"))
     }
+
+    @Test
+    fun aPostIsOnePlaceUnderAllItsAddresses() {
+        val post = redditPlace("https://www.reddit.com/r/Android/comments/1abc2d/some_title/?rdt=1")
+        assertEquals(post, redditPlace("https://www.reddit.com/comments/1ABC2D/"))
+        assertEquals("r/android", redditPlace("https://www.reddit.com/r/Android/?rdt=5"))
+        assertEquals("LocalLLaMA", redditName("https://www.reddit.com/r/LocalLLaMA/comments/xyz/"))
+        assertEquals(null, redditName("https://www.reddit.com/search/?q=r/android"))
+        assertEquals(true, isRedditPage("https://www.reddit.com/search/?q=a"))
+        assertEquals(false, isRedditPage("https://i.redd.it/photo.jpg"))
+        assertEquals(false, isRedditPage("https://notreddit.com/r/android/"))
+    }
 }

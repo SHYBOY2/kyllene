@@ -94,6 +94,24 @@ internal fun redditStep(link: String, allowedSubs: Set<String>): RedditStep {
     return if (open) RedditStep.Stay else RedditStep.Locked
 }
 
+/** Whether [link] is a page of Reddit's site, rather than a picture or a video on its other hosts. */
+internal fun isRedditPage(link: String): Boolean {
+    val host = focusFeedLinkHost(link)
+    return isRedditHost(host) && host != "out.reddit.com" && link.substringBefore(':').lowercase() in setOf("https", "http")
+}
+
+/** What a Reddit address shows, however it is written: a post has several addresses, which Reddit swaps while it loads. */
+internal fun redditPlace(link: String): String {
+    val parts = pathOf(link).split('/').filter { it.isNotEmpty() }.map { it.lowercase() }
+    val post = parts.indexOf("comments")
+    return if (post >= 0 && post + 1 < parts.size) "comments/${parts[post + 1]}" else parts.joinToString("/")
+}
+
+/** The subreddit in a Reddit address as it is written there, or null. */
+internal fun redditName(link: String): String? = subredditFromUrl(link)?.let { name ->
+    pathOf(link).split('/').first { it.equals(name, ignoreCase = true) }
+}
+
 /** Scheme, host and port of [link], the way a page's origin is written. */
 internal fun focusFeedSite(link: String): String =
     link.substringBefore("://") + "://" + link.substringAfter("://").takeWhile { it !in "/?#\\" }.substringAfterLast('@')

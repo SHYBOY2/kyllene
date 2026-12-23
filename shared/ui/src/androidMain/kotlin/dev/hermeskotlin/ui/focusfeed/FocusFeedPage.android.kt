@@ -8,12 +8,15 @@ import android.content.ContextWrapper
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
+import android.view.ContextThemeWrapper
 import android.view.ViewGroup
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,17 +30,21 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
 import androidx.webkit.ProfileStore
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
@@ -47,6 +54,8 @@ import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.X
 import com.composeunstyled.Text
 import com.composeunstyled.theme.Theme
+import dev.hermeskotlin.designsystem.HermesTheme
+import dev.hermeskotlin.designsystem.PureBlack
 import dev.hermeskotlin.designsystem.background
 import dev.hermeskotlin.designsystem.body
 import dev.hermeskotlin.designsystem.colors
@@ -63,17 +72,12 @@ import org.jetbrains.compose.resources.stringResource
 /** A web page opened from the feed, and whether the feed's filter was on (YouTube then stays closed). */
 private data class ReadPage(val url: String, val filtered: Boolean)
 
-/** State for the single reused, subreddit-locked browser pane inside Focus Feed. */
-private data class RedditPane(val url: String, val currentSub: String, val allowedSubs: Set<String>)
-
-private fun parseAllowedSubs(rawJson: String?, currentSub: String): Set<String> {
-    val parsed = Regex("[A-Za-z0-9_]{2,21}")
+private fun parseAllowedSubs(rawJson: String?): Set<String> =
+    Regex("[A-Za-z0-9_]{2,21}")
         .findAll(rawJson.orEmpty())
         .map { it.value.lowercase() }
         .filter { it !in setOf("null", "all", "popular", "home", "mod", "friends") }
         .toSet()
-    return parsed + currentSub.lowercase()
-}
 
 /**
  * The feed in a WebView. Videos can fill the screen, web pages (a Hacker News article) open over the feed, which
@@ -82,14 +86,40 @@ private fun parseAllowedSubs(rawJson: String?, currentSub: String): Set<String> 
  */
 @Composable
 actual fun FocusFeedPage(url: String, onClose: () -> Unit) {
+    // Its pages are dark whatever the app is, and so is everything around them.
+    HermesTheme(PureBlack) {
+        DarkBars()
+        FocusFeed(url, onClose)
+    }
+}
+
+/** Light signs on the phone's bars for as long as this is on the screen. */
+@Composable
+private fun DarkBars() {
+    val window = LocalContext.current.findActivity()?.window ?: return
+    DisposableEffect(window) {
+        val bars = WindowCompat.getInsetsController(window, window.decorView)
+        val status = bars.isAppearanceLightStatusBars
+        val navigation = bars.isAppearanceLightNavigationBars
+        bars.isAppearanceLightStatusBars = false
+        bars.isAppearanceLightNavigationBars = false
+        onDispose {
+            bars.isAppearanceLightStatusBars = status
+            bars.isAppearanceLightNavigationBars = navigation
+        }
+    }
+}
+
+@Composable
+private fun FocusFeed(url: String, onClose: () -> Unit) {
     val context = LocalContext.current
     val links by rememberUpdatedState(LocalUriHandler.current)
     val video = remember(context) { FullScreenVideo(context.findActivity()) }
     var reading by remember { mutableStateOf<ReadPage?>(null) }
-    var redditPane by remember { mutableStateOf<RedditPane?>(null) }
-    val currentRedditPane by rememberUpdatedState(redditPane)
-
-    fun showLocked() = Toast.makeText(context, "Only your subreddits open here. Add this one to read it.", Toast.LENGTH_SHORT).show()
+    var pane by remember { mutableStateOf<RedditVisit?>(null) }
+    // The feed's own page is there; and how many views it has used up.
+    var ready by remember { mutableStateOf(false) }
+    var life by remember { mutableIntStateOf(0) }
 
     // An article that a post links to opens over Reddit; YouTube and X go to their apps, as from the feed.
     fun openOutside(link: String) {
@@ -101,59 +131,8 @@ actual fun FocusFeedPage(url: String, onClose: () -> Unit) {
         }
     }
 
-    val window = remember(context) {
-        RedditWindow(feedWebView(context, video, profile = READER_PROFILE), onLocked = ::showLocked, onOutside = ::openOutside)
-    }
-    // The viewer for links to Reddit outside that window; most visits never need it.
-    val redditView = remember(context) {
-        lazy(LazyThreadSafetyMode.NONE) {
-            feedWebView(context, video, profile = READER_PROFILE).apply {
-                prepareRedditView(this)
-                webViewClient = object : WebViewClient() {
-                    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                        val link = request.url.toString()
-                        val active = currentRedditPane ?: return true
-                        if (!request.isForMainFrame) return !link.startsWith("http")
-                        when (redditStep(link, active.allowedSubs)) {
-                            RedditStep.Stay -> Unit
-                            RedditStep.Outside -> {
-                                openOutside(link)
-                                return true
-                            }
-                            RedditStep.Locked -> {
-                                showLocked()
-                                return true
-                            }
-                            RedditStep.Ignored -> return true
-                        }
-                        val sub = subredditFromUrl(link)
-                        if (sub != null && sub != active.currentSub) {
-                            redditPane = active.copy(url = link, currentSub = sub)
-                        }
-                        return false
-                    }
-
-                    override fun onPageCommitVisible(view: WebView, url: String?) {
-                        view.evaluateJavascript(REDDIT_DARK_JS, null)
-                    }
-
-                    override fun onPageFinished(view: WebView, url: String?) {
-                        view.evaluateJavascript(REDDIT_DARK_JS, null)
-                    }
-
-                    override fun doUpdateVisitedHistory(view: WebView, visited: String?, isReload: Boolean) {
-                        val active = currentRedditPane ?: return
-                        if (!visited.isNullOrEmpty()) {
-                            val sub = subredditFromUrl(visited) ?: active.currentSub
-                            redditPane = active.copy(url = visited, currentSub = sub)
-                        }
-                        view.evaluateJavascript(REDDIT_DARK_JS, null)
-                    }
-                }
-            }
-        }
-    }
-    val feed = remember(url) {
+    val window = remember(context) { RedditWindow({ feedWebView(context, video, profile = READER_PROFILE) }, ::openOutside) }
+    val feed = remember(url, life) {
         feedWebView(context, video).apply {
             // Tells the site it runs in this screen, which can open what it links to.
             settings.userAgentString = "${settings.userAgentString} FocusFeedApp/2"
@@ -163,6 +142,20 @@ actual fun FocusFeedPage(url: String, onClose: () -> Unit) {
             webViewClient = object : WebViewClient() {
                 override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) = window.leave()
 
+                override fun onPageCommitVisible(view: WebView, url: String?) {
+                    ready = true
+                }
+
+                override fun onPageFinished(view: WebView, url: String?) {
+                    ready = true
+                }
+
+                override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                    ready = false
+                    life++
+                    return true // else the whole app ends with it
+                }
+
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                     if (!request.isForMainFrame) return false
                     val link = request.url.toString()
@@ -170,18 +163,25 @@ actual fun FocusFeedPage(url: String, onClose: () -> Unit) {
                         FocusFeedLink.Feed -> return false
                         FocusFeedLink.YouTube -> context.openInApp(YOUTUBE_APP, link) { links.openUri(link) }
                         FocusFeedLink.X -> context.openInApp(X_APP, link) { links.openUri(link) }
-                        FocusFeedLink.Page -> {
-                            val sub = subredditFromUrl(link)
-                            if (sub != null) {
-                                view.evaluateJavascript("localStorage.getItem('ff.rdallowed')") { raw ->
-                                    val pane = RedditPane(link, sub, parseAllowedSubs(raw, sub))
-                                    redditPane = pane
-                                    redditView.value.loadUrl(link)
+                        FocusFeedLink.Page -> if (isRedditPage(link)) {
+                            view.evaluateJavascript("localStorage.getItem('ff.rdallowed')") { raw ->
+                                val subs = parseAllowedSubs(raw) + setOfNotNull(subredditFromUrl(link))
+                                if (redditStep(link, subs) == RedditStep.Stay) {
+                                    pane?.end(later = true)
+                                    pane = RedditVisit(
+                                        feedWebView(context, video, profile = READER_PROFILE),
+                                        link,
+                                        subs,
+                                        onLocked = { Toast.makeText(context, "Only your subreddits open here", Toast.LENGTH_SHORT).show() },
+                                        onOutside = ::openOutside,
+                                    )
+                                } else {
+                                    reading = ReadPage(link, filtered = false)
                                 }
-                            } else {
-                                view.evaluateJavascript("localStorage.getItem('ff.filter')") { on ->
-                                    reading = ReadPage(link, filtered = on != "\"0\"")
-                                }
+                            }
+                        } else {
+                            view.evaluateJavascript("localStorage.getItem('ff.filter')") { on ->
+                                reading = ReadPage(link, filtered = on != "\"0\"")
                             }
                         }
                         FocusFeedLink.Other -> runCatching { links.openUri(link) }
@@ -192,19 +192,22 @@ actual fun FocusFeedPage(url: String, onClose: () -> Unit) {
             loadUrl(url)
         }
     }
-    DisposableEffect(window.visible) {
-        video.page = if (window.visible) window.view else feed
+    val site = window.visible?.view
+    DisposableEffect(feed, site) {
+        video.page = site ?: feed
         onDispose { video.leave() }
     }
-    DisposableEffect(feed, redditView, window) {
+    DisposableEffect(feed) {
+        onDispose { feed.destroy() }
+    }
+    DisposableEffect(window) {
         onDispose {
             video.leave()
-            if (redditView.isInitialized()) redditView.value.destroy()
-            window.view.destroy()
-            feed.destroy()
+            pane?.end(later = false)
+            window.end()
         }
     }
-    PlatformBackHandler(enabled = redditPane == null && reading == null) {
+    PlatformBackHandler(enabled = pane == null && reading == null) {
         when {
             video.showing -> video.leave()
             window.stepBack() -> Unit
@@ -212,39 +215,34 @@ actual fun FocusFeedPage(url: String, onClose: () -> Unit) {
             else -> onClose()
         }
     }
-    Box(Modifier.fillMaxSize().background(Theme[colors][background])) {
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
         Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-            AndroidView(factory = { feed }, modifier = Modifier.fillMaxSize())
+            key(feed) { WebPage(feed) }
+            Cover(!ready, name = null, ground = Color.Black)
             with(window) { Content() }
         }
-        redditPane?.let { pane ->
-            SubredditPane(
-                pane = pane,
-                view = redditView.value,
+        pane?.let { visit ->
+            RedditPane(
+                visit = visit,
                 video = video,
                 onClose = {
-                    redditView.value.stopLoading()
-                    redditPane = null
+                    visit.end(later = true)
+                    pane = null
                 },
-                onOpenExternal = { runCatching { links.openUri(pane.url) } },
+                onOpenExternal = { runCatching { links.openUri(visit.address) } },
             )
         }
         reading?.let { page -> PageReader(page, video, onClose = { reading = null }) }
     }
 }
 
-/** Single reused WebView locked to the user's allowed subreddits inside Focus Feed. */
+/** Reddit's site over the whole feed, for when its page can't lay it into a window of its own. */
 @Composable
-private fun SubredditPane(
-    pane: RedditPane,
-    view: WebView,
-    video: FullScreenVideo,
-    onClose: () -> Unit,
-    onOpenExternal: () -> Unit,
-) {
-    DisposableEffect(view) {
+private fun RedditPane(visit: RedditVisit, video: FullScreenVideo, onClose: () -> Unit, onOpenExternal: () -> Unit) {
+    DisposableEffect(visit) {
+        visit.show()
         val feed = video.page
-        video.page = view
+        video.page = visit.view
         onDispose {
             video.leave()
             video.page = feed
@@ -253,10 +251,11 @@ private fun SubredditPane(
     PlatformBackHandler(enabled = true) {
         when {
             video.showing -> video.leave()
-            view.canGoBack() -> view.goBack()
+            visit.stepBack() -> Unit
             else -> onClose()
         }
     }
+    val name = redditName(visit.address)?.let { "r/$it" } ?: "Reddit"
     Column(Modifier.fillMaxSize().background(Theme[colors][background]).windowInsetsPadding(WindowInsets.safeDrawing)) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
@@ -264,32 +263,27 @@ private fun SubredditPane(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             BarButton(Lucide.X, stringResource(Res.string.plugins_close_page), onClick = onClose)
-            BarButton(
-                Lucide.ArrowLeft,
-                stringResource(Res.string.common_back),
-                onClick = { if (view.canGoBack()) view.goBack() else onClose() },
-            )
+            BarButton(Lucide.ArrowLeft, stringResource(Res.string.common_back), onClick = { if (!visit.stepBack()) onClose() })
             Text(
-                "r/${pane.currentSub}",
+                name,
                 style = Theme[typography][body],
                 color = Theme[colors][text],
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            BarButton(
-                Lucide.ExternalLink,
-                stringResource(Res.string.focus_feed_open_in_browser),
-                onClick = onOpenExternal,
-            )
+            BarButton(Lucide.ExternalLink, stringResource(Res.string.focus_feed_open_in_browser), onClick = onOpenExternal)
         }
-        AndroidView(
-            factory = {
-                (view.parent as? ViewGroup)?.removeView(view)
-                view
-            },
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-        )
+        if (visit.failed) {
+            Text(
+                "Reddit did not open. Tap to try again.",
+                style = Theme[typography][body],
+                color = Theme[colors][text],
+                modifier = Modifier.fillMaxWidth().clickable(onClick = { if (visit.dead) onClose() else visit.again() }).padding(24.dp),
+            )
+        } else {
+            visit.Content(name, Modifier.weight(1f).fillMaxWidth())
+        }
     }
 }
 
@@ -302,6 +296,7 @@ private fun PageReader(page: ReadPage, video: FullScreenVideo, onClose: () -> Un
     val context = LocalContext.current
     val links by rememberUpdatedState(LocalUriHandler.current)
     var address by remember(page) { mutableStateOf(page.url) }
+    var there by remember(page) { mutableStateOf(false) }
     val view = remember(page) {
         feedWebView(context, video, profile = READER_PROFILE).apply {
             webViewClient = object : WebViewClient() {
@@ -313,6 +308,19 @@ private fun PageReader(page: ReadPage, video: FullScreenVideo, onClose: () -> Un
                         FocusFeedLink.YouTube -> request.isForMainFrame && page.filtered
                         else -> false
                     }
+                }
+
+                override fun onPageCommitVisible(view: WebView, url: String?) {
+                    there = true
+                }
+
+                override fun onPageFinished(view: WebView, url: String?) {
+                    there = true
+                }
+
+                override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                    onClose()
+                    return true // else the whole app ends with it
                 }
 
                 override fun doUpdateVisitedHistory(view: WebView, visited: String?, isReload: Boolean) {
@@ -359,30 +367,30 @@ private fun PageReader(page: ReadPage, video: FullScreenVideo, onClose: () -> Un
                 onClick = { runCatching { links.openUri(address) } },
             )
         }
-        AndroidView(
-            factory = {
-                (view.parent as? ViewGroup)?.removeView(view)
-                view
-            },
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-        )
+        Box(Modifier.weight(1f).fillMaxWidth().background(PageDark)) {
+            key(view) { WebPage(view) }
+            Cover(!there, focusFeedLinkHost(page.url).removePrefix("www."))
+        }
     }
 }
 
 @SuppressLint("SetJavaScriptEnabled")
-private fun feedWebView(context: Context, video: FullScreenVideo, profile: String? = null) = WebView(context).apply {
+private fun feedWebView(context: Context, video: FullScreenVideo, profile: String? = null) = WebView(
+    // The app's own window theme is a light one, which would ask every page for its light look.
+    ContextThemeWrapper(context, android.R.style.Theme_Material_NoActionBar),
+).apply {
     // Cookies of its own: the dashboard's pages empty the shared jar when they close. Must come first.
     if (profile != null && WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
         ProfileStore.getInstance().getOrCreateProfile(profile)
         WebViewCompat.setProfile(this, profile)
     }
     layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+    setBackgroundColor(PageDark.toArgb()) // white until the first page draws, otherwise
     settings.javaScriptEnabled = true
     settings.domStorageEnabled = true
     settings.allowFileAccess = false
     settings.allowContentAccess = false
     webChromeClient = video
-    if (video.page == null) video.page = this
 }
 
 /** Opens [link] in the app [name], or hands it to [otherwise] when that isn't installed. */
@@ -403,49 +411,3 @@ private fun Context.findActivity(): Activity? = when (this) {
 private const val READER_PROFILE = "focus-feed-pages"
 private const val YOUTUBE_APP = "com.google.android.youtube"
 private const val X_APP = "com.twitter.android"
-
-internal const val REDDIT_DARK_JS = """
-(function() {
-  try {
-    var root = document.documentElement;
-    if (!root) return;
-    root.classList.remove('theme-light');
-    root.classList.add('theme-dark');
-    root.style.colorScheme = 'dark';
-    var id = 'ff-reddit-dark';
-    if (!document.getElementById(id)) {
-      var st = document.createElement('style');
-      st.id = id;
-      st.textContent = [
-        ':root, html, body { color-scheme: dark !important; background: #0f0f0f !important; color: #f1f1f1 !important;',
-        '  --color-neutral-background: #0f0f0f !important;',
-        '  --color-neutral-background-strong: #0f0f0f !important;',
-        '  --color-neutral-background-medium: #161618 !important;',
-        '  --color-neutral-background-weak: #161618 !important;',
-        '  --color-neutral-background-hover: #222226 !important;',
-        '  --color-neutral-content: #f1f1f1 !important;',
-        '  --color-neutral-content-strong: #ffffff !important;',
-        '  --color-neutral-content-weak: #a1a1aa !important;',
-        '  --color-neutral-border: #27272a !important;',
-        '  --color-neutral-border-weak: #27272a !important;',
-        '  --color-ui-canvas: #0f0f0f !important; }',
-        'body { margin-top: 0 !important; padding-top: 0 !important; }',
-        'shreddit-header, reddit-header-small, reddit-header-large, shreddit-top-bar, header.v2, #header-container { display: none !important; height: 0 !important; }',
-        'shreddit-ad-post, ad-event-tracker, [promoted], [data-testid="ad-slot"] { display: none !important; }',
-        'xpromo-app-selector, xpromo-bottom-sheet, shreddit-async-loader[bundlename*="xpromo"], shreddit-async-loader[bundlename*="app_selector"], shreddit-experience-tree, a[href*="open_in_app"], faceplate-tracker[noun="get_app_button"] { display: none !important; }',
-        'shreddit-app { --shreddit-header-height: 0px !important; }'
-      ].join(' ');
-      (document.head || root).appendChild(st);
-    }
-    var obsKey = '__ffObs';
-    if (!window[obsKey] && document.body) {
-      window[obsKey] = new MutationObserver(function() {
-        document.querySelectorAll('shreddit-ad-post, xpromo-bottom-sheet, xpromo-app-selector, reddit-header-small, reddit-header-large, shreddit-header').forEach(function(el) {
-          el.style.setProperty('display', 'none', 'important');
-        });
-      });
-      window[obsKey].observe(document.body, { childList: true, subtree: true });
-    }
-  } catch (e) {}
-})();
-"""

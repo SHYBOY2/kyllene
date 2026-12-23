@@ -42,4 +42,4 @@ jobs:
           ./gradlew --no-daemon
           -Dorg.gradle.jvmargs="-Xmx6g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
           -Dkotlin.daemon.jvmargs="-Xmx3g"
-          :shared:ui:testAndroidHostTest --tests "*.FocusFeedLinkTest"
+          :shared:ui:testAndroidHostTest --tests "*.focusfeed.*"
