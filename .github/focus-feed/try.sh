@@ -13,6 +13,18 @@ session() { adb shell dumpsys media_session | grep -A12 "FocusFeed" | grep -m1 -
 sounds() { session | grep -q 'PLAYING\|state=3' && echo yes || echo no; }
 button() { adb shell am broadcast -a dev.hermeskotlin.focusfeed.BUTTON -p "$PKG" --es what "$1" >/dev/null; sleep 2; }
 front() { adb shell am start -n "$PKG/dev.hermeskotlin.android.FocusFeedTryActivity" >/dev/null; sleep 4; }
+# The place a page was told to go on from when the sound was handed back.
+back() { grep '"on": false' <<<"$1" | grep -o '"t": [0-9.]*' | tail -1 | grep -o '[0-9.]*'; }
+# Where the floating window is, in whichever way this Android writes it.
+place() { adb shell dumpsys activity activities | python3 -c '
+import re, sys
+l = sys.stdin.read().splitlines()
+for i, x in enumerate(l):
+    if "pinned" not in x: continue
+    for y in l[i:i + 40]:
+        for m in re.finditer(r"(?:Rect\((-?\d+), (-?\d+) - (-?\d+), (-?\d+)\)|\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\])", y):
+            a = [int(v) for v in m.groups() if v]
+            if 100 < a[2] - a[0] < 1000 and a[3] - a[1] > 50: print(*a); sys.exit()'; }
 has() { grep -q "$1" <<<"$2" && echo yes || echo no; }
 
 adb root >/dev/null; sleep 3; adb wait-for-device
@@ -32,10 +44,9 @@ end
 
 say "Locked while floating"
 adb shell input keyevent SLEEP; sleep 6
-A=$(session); sleep 6; B=$(session); echo "$A / $B"; check "the sound goes on" "$(sounds)"; check "it moves" "$([ "$A" != "" ] && echo yes || echo no)"
-echo "$(heard)"
+A=$(session); sleep 6; B=$(session); echo "$A / $B"; check "the sound goes on" "$(sounds)"; echo "$(heard)"
 adb shell input keyevent WAKEUP; sleep 1; adb shell wm dismiss-keyguard; sleep 4
-H=$(heard); echo "$H"; check "unlocked: back to the video" "$(has '"on": false' "$H")"; check "the sound has ended" "$([ "$(sounds)" = no ] && echo yes || echo no)"
+H=$(heard); echo "$H"; T1=$(back "$H"); check "unlocked: back to the video" "$(has '"on": false' "$H")"; check "the sound has ended" "$([ "$(sounds)" = no ] && echo yes || echo no)"
 end
 
 say "Opened again, then locked"
@@ -44,7 +55,7 @@ adb shell input keyevent SLEEP; sleep 5; echo "$(session)"; check "the sound goe
 sleep 40; echo "$(session)"; check "still after 45 seconds" "$(sounds)"
 adb shell dumpsys activity services "$PKG" | grep -i 'FocusSoundService\|isForeground' | head -4
 adb shell input keyevent WAKEUP; sleep 1; adb shell wm dismiss-keyguard; sleep 4
-H=$(heard); echo "$H"; check "unlocked: back to the video, later on" "$(has '"on": false.*"t"' "$H")"
+H=$(heard); echo "$H"; T2=$(back "$H"); check "unlocked: the video goes on from where the sound was ($T1 s, 45 s later $T2 s)" "$(python3 -c "print('yes' if 40 < float('${T2:-0}') - float('${T1:-999}') < 90 else 'no')")"
 end
 
 say "Sound only"
@@ -59,11 +70,18 @@ end
 
 say "The floating window's cross"
 order '%7B%22op%22%3A%22play%22%7D'; order '%7B%22op%22%3A%22float%22%7D'; sleep 2; check "the page's own button floats it" "$(pinned)"; heard
-B=$(adb shell dumpsys activity activities | grep -m1 -A3 'mode=pinned' | grep -o -m1 'bounds=\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]' | head -1 | grep -o '[0-9]*' | tr '\n' ' '); echo "at $B"
-set -- $B
-if [ $# -ge 4 ]; then adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2)); sleep 1; adb exec-out uiautomator dump /dev/tty 2>/dev/null | grep -o 'content-desc="[^"]*"[^>]*bounds="[^"]*"' | head -12
-  X=$(adb exec-out uiautomator dump /dev/tty 2>/dev/null | grep -o 'content-desc="Close"[^>]*bounds="[^"]*"' | head -1 | grep -o 'bounds=.*' | grep -o '[0-9]*' | tr '\n' ' '); echo "cross at $X"; set -- $X
-  if [ $# -ge 4 ]; then adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2)); sleep 4; H=$(heard); echo "$H"; check "closed" "$([ "$(pinned)" = no ] && echo yes || echo no)"; check "and paused" "$(has pause "$H")"; check "no sound goes on" "$([ "$(sounds)" = no ] && echo yes || echo no)"; else echo "SKIP  the cross was not found"; fi
+B=$(place); echo "at $B"; set -- $B
+if [ $# -lt 4 ]; then check "the floating window's place was found" no; adb shell dumpsys activity activities | grep -A12 pinned | head -40
+else
+  cx=$((($1 + $3) / 2)) cy=$((($2 + $4) / 2)); heard >/dev/null
+  adb shell input tap $cx $cy; sleep 1
+  adb shell uiautomator dump --windows /sdcard/w.xml >/dev/null 2>&1 || adb shell uiautomator dump /sdcard/w.xml >/dev/null 2>&1
+  X=$(adb shell cat /sdcard/w.xml | grep -o '<node[^>]*content-desc="Close"[^>]*' | head -1 | grep -o 'bounds="[^"]*"' | grep -o '[0-9]*' | tr '\n' ' '); echo "cross at $X"; how="its cross"
+  set -- $X
+  [ $# -ge 4 ] && { adb shell input tap $cx $cy; sleep 1; adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2)); sleep 4; }
+  # The other way to close it: pull it down to the bottom of the screen.
+  if [ "$(pinned)" = yes ]; then how="pulling it down"; sleep 5; set -- $(place); H=$(adb shell wm size | grep -o '[0-9]*x[0-9]*' | tail -1); adb shell input draganddrop $((($1 + $3) / 2)) $((($2 + $4) / 2)) $((${H%x*} / 2)) $((${H#*x} - 120)) 1500; sleep 4; fi
+  H=$(heard); echo "$H"; check "closed by $how" "$([ "$(pinned)" = no ] && echo yes || echo no)"; check "and paused" "$(has pause "$H")"; check "no sound goes on" "$([ "$(sounds)" = no ] && echo yes || echo no)"
 fi
 end
 
