@@ -25,6 +25,8 @@ for i, x in enumerate(l):
         for m in re.finditer(r"(?:Rect\((-?\d+), (-?\d+) - (-?\d+), (-?\d+)\)|\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\])", y):
             a = [int(v) for v in m.groups() if v]
             if 100 < a[2] - a[0] < 1000 and a[3] - a[1] > 50: print(*a); sys.exit()'; }
+# Whether the app is what the user looks at.
+shown() { adb shell dumpsys activity activities | grep -m1 'topResumedActivity\|ResumedActivity' | grep -q FocusFeedTry && echo yes || echo no; }
 has() { grep -q "$1" <<<"$2" && echo yes || echo no; }
 
 adb root >/dev/null; sleep 3; adb wait-for-device
@@ -74,14 +76,19 @@ B=$(place); echo "at $B"; set -- $B
 if [ $# -lt 4 ]; then check "the floating window's place was found" no; adb shell dumpsys activity activities | grep -A12 pinned | head -40
 else
   cx=$((($1 + $3) / 2)) cy=$((($2 + $4) / 2)); heard >/dev/null
-  adb shell input tap $cx $cy; sleep 1
+  # The menu's middle button makes it large again.
+  adb shell input tap $cx $cy; sleep 1; adb shell input tap $cx $cy; sleep 4
+  H=$(heard); echo "$H"; check "its full screen button opens the app" "$([ "$(pinned)" = no ] && shown)"; check "and the video plays on" "$([ "$(has pause "$H")" = no ] && echo yes || echo no)"
+  order '%7B%22op%22%3A%22play%22%7D'; order '%7B%22op%22%3A%22float%22%7D'; sleep 3; set -- $(place); echo "at $*"
+  adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2)); sleep 1
   adb shell uiautomator dump --windows /sdcard/w.xml >/dev/null 2>&1 || adb shell uiautomator dump /sdcard/w.xml >/dev/null 2>&1
-  X=$(adb shell cat /sdcard/w.xml | grep -o '<node[^>]*content-desc="Close"[^>]*' | head -1 | grep -o 'bounds="[^"]*"' | grep -o '[0-9]*' | tr '\n' ' '); echo "cross at $X"; how="its cross"
-  set -- $X
-  [ $# -ge 4 ] && { adb shell input tap $cx $cy; sleep 1; adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2)); sleep 4; }
-  # The other way to close it: pull it down to the bottom of the screen.
-  if [ "$(pinned)" = yes ]; then how="pulling it down"; sleep 5; set -- $(place); H=$(adb shell wm size | grep -o '[0-9]*x[0-9]*' | tail -1); adb shell input draganddrop $((($1 + $3) / 2)) $((($2 + $4) / 2)) $((${H%x*} / 2)) $((${H#*x} - 120)) 1500; sleep 4; fi
-  H=$(heard); echo "$H"; check "closed by $how" "$([ "$(pinned)" = no ] && echo yes || echo no)"; check "and paused" "$(has pause "$H")"; check "no sound goes on" "$([ "$(sounds)" = no ] && echo yes || echo no)"
+  X=$(adb shell cat /sdcard/w.xml | grep -o '<node[^>]*content-desc="Close"[^>]*' | head -1 | grep -o 'bounds="[^"]*"' | grep -o '[0-9]*' | tr '\n' ' '); echo "cross at $X"; set -- $X; heard >/dev/null
+  if [ $# -lt 4 ]; then check "the cross was found" no
+  else
+    # Its menu goes by itself; then the first tap only brings it back.
+    for i in 1 2; do [ "$(pinned)" = yes ] && { adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2)); sleep 1; }; done; sleep 4
+    H=$(heard); echo "$H"; check "closed by its cross, the app stays away" "$([ "$(pinned)" = no ] && [ "$(shown)" = no ] && echo yes || echo no)"; check "and paused" "$(has pause "$H")"; check "no sound goes on" "$([ "$(sounds)" = no ] && echo yes || echo no)"
+  fi
 fi
 end
 
