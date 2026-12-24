@@ -31,7 +31,7 @@ locked() { adb shell dumpsys window | grep -q 'isKeyguardShowing=true\|mShowingL
 # Reads the screen; it can only be read while nothing on it moves, so not with the card's bar running.
 screen() { adb shell rm -f /sdcard/w.xml; adb shell uiautomator dump --windows /sdcard/w.xml >/dev/null 2>&1 || adb shell uiautomator dump /sdcard/w.xml >/dev/null 2>&1; adb shell cat /sdcard/w.xml; }
 # The middle of the first thing on the screen with this name.
-spot() { grep -o "<node[^>]*content-desc=\"$1\"[^>]*" <<<"$2" | head -1 | grep -o 'bounds="[^"]*"' | grep -o '[0-9]*' | tr '\n' ' ' | awk 'NF>=4 {print int(($1+$3)/2), int(($2+$4)/2)}'; }
+spot() { grep -o "<node[^>]*content-desc=\"$1\( track\)\?\"[^>]*" <<<"$2" | head -1 | grep -o 'bounds="[^"]*"' | grep -o '[0-9]*' | tr '\n' ' ' | awk 'NF>=4 {print int(($1+$3)/2), int(($2+$4)/2)}'; }
 # Where the floating window is, in whichever way this Android writes it.
 place() { adb shell dumpsys activity activities | python3 -c '
 import re, sys
@@ -51,7 +51,6 @@ adb shell locksettings set-pin 1234
 adb shell am start -n "$PKG/dev.hermeskotlin.android.FocusFeedTryActivity" --es url http://10.0.2.2:8000/ ; sleep 15
 echo "at the start: $(heard)"; check "the video plays" "$(runs)"
 check "the controls are there while the app is in front" "$(is "$(state)" PLAYING)"
-echo "$(session)"
 
 say "Left without the floating window"
 order '{"set": {"float": false}}'; home; heard
@@ -70,15 +69,18 @@ X=$(spot Play "$S"); adb shell input tap $X; sleep 2; check "its Play" "$(runs)"
 say "Then locked, with a PIN"
 lock; check "it plays on" "$(runs)"; sleep 45; check "still after 45 seconds" "$(runs)"
 key pause; look; check "the phone is locked" "$(locked)"; S=$(screen); X=$(spot Play "$S"); echo "Play at $X"; check "the card is on the lock screen" "$([ -n "$X" ] && echo yes || echo no)"
-grep -o 'content-desc="[^"]\+"' <<<"$S" | sort -u | head -30 | tr '\n' ' '; echo
 if [ -n "$X" ]; then
   adb shell input tap $X; sleep 2; check "its Play works without unlocking" "$(runs)"; adb shell input tap $X; sleep 3; check "its Pause too" "$(is "$(get 'now?state')" 2)"
   Y=$(spot Next "$S"); adb shell input tap $Y; sleep 3; check "its Next too" "$(is "$(get 'now?id')" bbbbbbbbbbb)"; check "and it is still locked" "$(locked)"
 fi
 unlock; check "unlocked" "$(is "$(locked)" no)"; heard
 
+say "Paused in the app, left, and started from the controls"
+front; order '{"what": "pause"}'; home; sleep 2; check "the page sleeps then" "$(is "$(get 'now?hidden')" True)"; check "the controls stay, paused" "$(is "$(state)" PAUSED)"
+key play; check "play" "$(runs)"; key pause; front; order '{"what": "pause"}'; lock; key play; check "play, with the phone locked" "$(runs)"; unlock
+
 say "Locked from the app itself, five times"
-front; order '{"set": {"float": true}}'
+front; order '{"what": "play"}'; order '{"set": {"float": true}}'
 for n in 1 2 3 4 5; do lock; check "lock $n" "$(runs)"; unlock; done
 check "no floating window came of it" "$(is "$(pinned)" no)"; check "and it plays in the app" "$(runs)"
 
@@ -134,7 +136,7 @@ heard; adb shell ls -la '"/sdcard/Download/Focus Feed/"'; check "in Downloads" "
 
 say "YouTube's own player, as far as YouTube lets this machine have it"
 front; order '{"real": true}'; order '{"set": {"float": false}}'; sleep 12
-echo "NOTE  it plays: $(runs) (state $(get 'now?state'))"; home; echo "NOTE  and on after leaving: $(runs)"; lock; sleep 20; echo "NOTE  and in the locked phone: $(runs)"
+echo "NOTE  it plays: $(runs) (state $(get 'now?state')); on the screen: $(screen | grep -o 'text="[^"]\{4,\}"' | head -6 | tr '\n' ' ')"; home; echo "NOTE  and on after leaving: $(runs)"; lock; sleep 20; echo "NOTE  and in the locked phone: $(runs)"
 key pause; echo "NOTE  pause: state $(get 'now?state')"; key play; echo "NOTE  play: $(runs)"; unlock; heard | cut -c1-300
 
 say "Log"; adb logcat -d | grep -E 'FocusSound|FocusPlayer|FATAL EXCEPTION|has died' | grep -v 'ActivityManager.*Allowed' | cut -c1-220 | tail -70

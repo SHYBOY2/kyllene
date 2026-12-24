@@ -299,8 +299,9 @@ internal class FocusPlayer(
     /** The system stopped the video as the app went: it is started once more, and then the server has to help. */
     private val again = Runnable {
         if (away && wanted && now?.playing == false) {
-            Log.i(TAG, "Stopped by the system, started again")
-            order("play")
+            Log.i(TAG, "Not playing, asked once more")
+            (view as? FocusView)?.wake()
+            tell(JSONObject().put("ev", "do").put("what", "play"))
             main.postDelayed(help, HELP_MS)
         }
     }
@@ -375,15 +376,20 @@ internal class FocusPlayer(
     }
 
     private fun order(what: String, positionMs: Long? = null) {
-        when (what) {
-            "pause" -> wanted = false
-            "play", "next", "previous" -> {
-                wanted = true
-                (view as? FocusView)?.wake()
-            }
-        }
         val event = JSONObject().put("ev", "do").put("what", what)
         if (positionMs != null) event.put("t", positionMs / 1000.0)
+        main.removeCallbacks(again)
+        main.removeCallbacks(help)
+        if (what == "pause") wanted = false
+        if (what == "play" || what == "next" || what == "previous") {
+            wanted = true
+            if (away && what == "play") main.postDelayed(again, AGAIN_MS)
+            // A video that is started while the page still believes it is hidden is stopped at once.
+            if ((view as? FocusView)?.wake() == true) {
+                main.postDelayed({ tell(event) }, WAKE_MS)
+                return
+            }
+        }
         tell(event)
     }
 
@@ -402,6 +408,7 @@ internal class FocusPlayer(
         const val SOUND = "sound"
         const val LOST_MS = 15_000L
         const val AGAIN_MS = 1_200L
+        const val WAKE_MS = 300L
         const val HELP_MS = 3_500L
         const val REST_MS = 500L
         const val JUST_NOW_MS = 1_000L
