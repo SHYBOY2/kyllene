@@ -21,10 +21,7 @@ f.src = location.protocol + '//' + location.hostname + ':8001/frame'
 const ids = ['aaaaaaaaaaa', 'bbbbbbbbbbb', 'ccccccccccc'], set = { float: true, lock: true }
 let i = 1, t = 0, len = 0, state = -1, last = 0, was
 const post = (path, m) => fetch(path, { method: 'POST', body: JSON.stringify(m) })
-const YT = 'https://www.youtube-nocookie.com'; let yt = false
-const tube = m => f.contentWindow.postMessage(JSON.stringify({ id: 1, channel: 'widget', ...m }), YT)
-const cmd = (what, more) => yt ? tube({ event: 'command', func: { play: 'playVideo', pause: 'pauseVideo', seek: 'seekTo' }[what], args: what == 'seek' ? [more.t, true] : [] }) : f.contentWindow.postMessage({ what, ...more }, '*')
-const real = () => { yt = true; f.src = YT + '/embed/aircAruvnKk?autoplay=1&enablejsapi=1&playsinline=1&origin=' + encodeURIComponent(location.origin); f.onload = () => { const n = setInterval(() => tube({ event: 'listening' }), 500); setTimeout(() => clearInterval(n), 6000) } }
+const cmd = (what, more) => f.contentWindow.postMessage({ what, ...more }, '*')
 const item = n => ({ id: ids[n], title: 'Video ' + 'ABC'[n], channel: 'Test channel' })
 const now = () => { const r = p.getBoundingClientRect(); last = Date.now(); FocusPlayer.postMessage(JSON.stringify({ op: 'now', ...item(i), t, len, playing: state == 1, muted: false, rate: 1, a: 16 / 9, ...set, x: r.x, y: r.y, w: r.width, h: r.height, prev: ids.slice(0, i).map((x, n) => item(n)), next: ids.slice(i + 1).map((x, n) => item(i + 1 + n)) })) }
 const go = n => { i = n; cmd('seek', { t: 0 }); cmd('play'); t = 0; now() }
@@ -33,9 +30,9 @@ if (!window.FocusPlayer) post('/said', { ev: 'NO BRIDGE' }); else {
   FocusPlayer.onmessage = e => { const m = JSON.parse(e.data); post('/said', m)
     if (m.ev == 'do') { if (m.what == 'next') { if (i < 2) go(i + 1) } else if (m.what == 'previous') { if (i) go(i - 1); else cmd('seek', { t: 0 }) } else cmd(m.what, { t: m.t }) }
     if (m.ev == 'sound') { if (m.on) cmd('pause'); else { i = Math.max(0, ids.indexOf(m.id)); cmd('seek', { t: m.t }); cmd(m.playing ? 'play' : 'pause') } } }
-  onmessage = e => { if (yt) { let m; try { m = JSON.parse(e.data) } catch { return } const n = m.info || {}; if (n.currentTime != null) t = n.currentTime; if (n.duration) len = n.duration; if (n.playerState != null) state = n.playerState; if (m.event == 'onError' || n.videoData?.errorCode) post('/said', { ev: 'YOUTUBE', m }) } else ({ t, len, state } = e.data); if (state != was || Date.now() - last > 4000) { was = state; now() } }
+  onmessage = e => { ({ t, len, state } = e.data); if (state != was || Date.now() - last > 4000) { was = state; now() } }
   setInterval(() => post('/now', { id: ids[i], t, state, hidden: document.hidden, full: !!document.fullscreenElement }), 1000)
-  setInterval(async () => { for (const c of await (await fetch('/orders')).json()) { if (c.real) real(); else if (c.set) { Object.assign(set, c.set); now() } else if (c.what) cmd(c.what, c); else FocusPlayer.postMessage(JSON.stringify(c)) } }, 400)
+  setInterval(async () => { for (const c of await (await fetch('/orders')).json()) { if (c.set) { Object.assign(set, c.set); now() } else if (c.what) cmd(c.what, c); else FocusPlayer.postMessage(JSON.stringify(c)) } }, 400)
 }</script>"""
 orders, said, now, asked = [], [], {}, []
 refuses = [False]

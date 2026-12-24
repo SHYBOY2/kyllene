@@ -40,7 +40,11 @@ internal class FullScreenVideo(private val activity: Activity?) : WebChromeClien
         val window = activity.window
         finished = callback
         orientationBefore = activity.requestedOrientation
-        frame = FrameLayout(activity).apply {
+        frame = object : FrameLayout(activity) {
+            // A video that plays on out of sight does so from the full screen too.
+            override fun dispatchWindowVisibilityChanged(visibility: Int) =
+                super.dispatchWindowVisibilityChanged((page as? FocusView)?.told(visibility) ?: visibility)
+        }.apply {
             setBackgroundColor(Color.BLACK)
             keepScreenOn = true
             addView(view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))

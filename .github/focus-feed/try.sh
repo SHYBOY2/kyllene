@@ -85,8 +85,13 @@ for n in 1 2 3 4 5; do lock; check "lock $n" "$(runs)"; unlock; done
 check "no floating window came of it" "$(is "$(pinned)" no)"; check "and it plays in the app" "$(runs)"
 
 say "Locked in full screen"
-adb shell input tap 500 1200; sleep 4; check "it fills the screen" "$(is "$(get 'now?full')" True)"
-lock; sleep 6; check "the sound goes on" "$(runs)"; unlock; heard; check "and in the app again" "$(runs)"
+full() { [ "$(get 'now?full')" = True ] || { adb shell input tap 500 1200; sleep 4; }; }
+full; check "it fills the screen" "$(is "$(get 'now?full')" True)"; heard >/dev/null
+for n in 1 2 3; do lock; check "lock $n: the sound goes on" "$(runs)"; unlock; check "and in the app again" "$(runs)"; done
+H=$(heard); echo "$H"; check "without a second start" "$([ "$(has '"what": "play"' "$H")" = no ] && echo yes || echo no)"; check "and still fills the screen" "$(is "$(get 'now?full')" True)"
+order '{"what": "pause"}'; lock; key play; check "paused in full screen, locked, Play from the controls" "$(runs)"; unlock; check "and in the app again" "$(runs)"
+full; order '{"set": {"float": false}}'; home; check "left from full screen" "$(runs)"; front; check "and back" "$(runs)"; order '{"set": {"float": true}}'
+[ "$(get 'now?full')" = True ] && { adb shell input keyevent BACK; sleep 3; }
 
 say "Home button: floating window"
 front; heard >/dev/null; home
@@ -133,11 +138,6 @@ heard >/dev/null
 say "A saved file"
 order '{"op": "save", "key": "k", "path": "/api/save/aaaaaaaaaaa/m4a/file", "name": "Test sound.m4a", "mime": "audio/mp4"}'; sleep 8
 heard; adb shell ls -la '"/sdcard/Download/Focus Feed/"'; check "in Downloads" "$(adb shell ls '"/sdcard/Download/Focus Feed/"' | grep -q 'Test sound.m4a' && echo yes || echo no)"
-
-say "YouTube's own player, as far as YouTube lets this machine have it"
-front; order '{"real": true}'; order '{"set": {"float": false}}'; sleep 12
-echo "NOTE  it plays: $(runs) (state $(get 'now?state')); on the screen: $(screen | grep -o 'text="[^"]\{4,\}"' | head -6 | tr '\n' ' ')"; home; echo "NOTE  and on after leaving: $(runs)"; lock; sleep 20; echo "NOTE  and in the locked phone: $(runs)"
-key pause; echo "NOTE  pause: state $(get 'now?state')"; key play; echo "NOTE  play: $(runs)"; unlock; heard | cut -c1-300
 
 say "Log"; adb logcat -d | grep -E 'FocusSound|FocusPlayer|FATAL EXCEPTION|has died' | grep -v 'ActivityManager.*Allowed' | cut -c1-220 | tail -70
 echo "failed: $bad"

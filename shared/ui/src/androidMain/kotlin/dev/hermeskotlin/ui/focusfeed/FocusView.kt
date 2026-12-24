@@ -13,22 +13,14 @@ import android.webkit.WebView
 internal class FocusView(context: Context) : WebView(context) {
     var staysAwake: (() -> Boolean)? = null
 
-    private var asleep = false
+    override fun onWindowVisibilityChanged(visibility: Int) = super.onWindowVisibilityChanged(told(visibility))
 
-    override fun onWindowVisibilityChanged(visibility: Int) = say(if (visibility != View.VISIBLE && staysAwake?.invoke() == true) View.VISIBLE else visibility)
+    /** What the page is told; what fills the screen for it is another view, which has to say the same. */
+    fun told(visibility: Int) = if (visibility != View.VISIBLE && staysAwake?.invoke() == true) View.VISIBLE else visibility
 
-    /** For a video that is started from its controls while the app is out of sight. True if the page has to wake up first. */
-    fun wake(): Boolean {
-        val slept = asleep
-        if (slept) say(View.VISIBLE)
-        return slept
-    }
+    /** For a video that is started from its controls while the app is out of sight. */
+    fun wake() = super.onWindowVisibilityChanged(View.VISIBLE)
 
     /** Tells the page how it really is, once nothing plays any more. */
-    fun rest() = say(windowVisibility)
-
-    private fun say(visibility: Int) {
-        asleep = visibility != View.VISIBLE
-        super.onWindowVisibilityChanged(visibility)
-    }
+    fun rest() = super.onWindowVisibilityChanged(windowVisibility)
 }

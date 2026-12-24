@@ -283,11 +283,7 @@ internal class FocusPlayer(
         Log.i(TAG, "Left: $how (wanted $wanted, plays ${video?.playing}, floating $wasFloating, screen off $screenOff)")
         when (how) {
             FocusLeave.Nothing -> letRest()
-            FocusLeave.Stay -> {
-                // What fills the screen is a view of the browser's own, which can't be kept awake.
-                leaveFull()
-                main.postDelayed(again, AGAIN_MS)
-            }
+            FocusLeave.Stay -> main.postDelayed(again, AGAIN_MS)
             FocusLeave.Pause -> {
                 order("pause")
                 FocusSound.stop()
@@ -300,8 +296,7 @@ internal class FocusPlayer(
     private val again = Runnable {
         if (away && wanted && now?.playing == false) {
             Log.i(TAG, "Not playing, asked once more")
-            (view as? FocusView)?.wake()
-            tell(JSONObject().put("ev", "do").put("what", "play"))
+            rouse(JSONObject().put("ev", "do").put("what", "play"))
             main.postDelayed(help, HELP_MS)
         }
     }
@@ -383,14 +378,22 @@ internal class FocusPlayer(
         if (what == "pause") wanted = false
         if (what == "play" || what == "next" || what == "previous") {
             wanted = true
-            if (away && what == "play") main.postDelayed(again, AGAIN_MS)
-            // A video that is started while the page still believes it is hidden is stopped at once.
-            if ((view as? FocusView)?.wake() == true) {
-                main.postDelayed({ tell(event) }, WAKE_MS)
-                return
-            }
+            if (away && what == "play") main.postDelayed(again, AGAIN_MS + 2 * WAKE_MS)
+            if (away && now?.playing != true) return rouse(event)
         }
         tell(event)
+    }
+
+    /**
+     * Wakes the page out of sight before it is told to play: a video that is started while its page believes it is
+     * hidden is stopped at once. A view that fills the screen can't be woken, so the page is taken out of it first.
+     */
+    private fun rouse(event: JSONObject) {
+        leaveFull()
+        main.postDelayed({
+            (view as? FocusView)?.wake()
+            main.postDelayed({ tell(event) }, WAKE_MS)
+        }, WAKE_MS)
     }
 
     private fun sorry(text: String) = tell(JSONObject().put("ev", "sorry").put("text", text))
