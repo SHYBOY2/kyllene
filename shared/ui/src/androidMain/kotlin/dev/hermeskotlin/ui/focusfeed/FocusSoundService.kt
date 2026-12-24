@@ -223,7 +223,10 @@ class FocusSoundService : Service() {
 
     private val listener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
-            if (isPlaying) begun = true
+            if (isPlaying) {
+                begun = true
+                tries = 0 // it plays again, so a later drop is retried too
+            }
             changed()
         }
 
@@ -239,7 +242,8 @@ class FocusSoundService : Service() {
                 .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
                 .firstOrNull()
             if (said == null && tries++ < 2) {
-                main.postDelayed({ player?.run { prepare(); play() } }, 3_000)
+                // prepare() keeps a pause as it is; calling play() would undo it.
+                main.postDelayed({ player?.prepare() }, 3_000)
                 return
             }
             val why = said?.let { runCatching { JSONObject(String(it.responseBody)).getString("detail") }.getOrNull() }

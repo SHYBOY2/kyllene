@@ -11,6 +11,7 @@ import android.net.Uri
 import android.view.ContextThemeWrapper
 import android.view.ViewGroup
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -120,6 +121,8 @@ private fun FocusFeed(url: String, onClose: () -> Unit) {
     var pane by remember { mutableStateOf<RedditVisit?>(null) }
     // The feed's own page is there; and how many views it has used up.
     var ready by remember { mutableStateOf(false) }
+    // The feed's page could not be loaded at all.
+    var failed by remember { mutableStateOf(false) }
     var life by remember { mutableIntStateOf(0) }
 
     // An article that a post links to opens over Reddit; YouTube and X go to their apps, as from the feed.
@@ -143,7 +146,14 @@ private fun FocusFeed(url: String, onClose: () -> Unit) {
             window.attach(this, focusFeedSite(url))
             player?.attach(this)
             webViewClient = object : WebViewClient() {
-                override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) = window.leave()
+                override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+                    failed = false
+                    window.leave()
+                }
+
+                override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                    if (request.isForMainFrame) failed = true
+                }
 
                 override fun onPageCommitVisible(view: WebView, url: String?) {
                     ready = true
@@ -187,7 +197,10 @@ private fun FocusFeed(url: String, onClose: () -> Unit) {
                                 reading = ReadPage(link, filtered = on != "\"0\"")
                             }
                         }
-                        FocusFeedLink.Other -> runCatching { links.openUri(link) }
+                        // Mail and phone links only: a stored post must not start another app's actions, or this one's.
+                        FocusFeedLink.Other -> if (link.startsWith("mailto:", true) || link.startsWith("tel:", true)) {
+                            runCatching { links.openUri(link) }
+                        }
                     }
                     return true
                 }
@@ -231,6 +244,18 @@ private fun FocusFeed(url: String, onClose: () -> Unit) {
         Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
             key(feed) { WebPage(feed) }
             Cover(!ready, name = null, ground = Color.Black)
+            if (failed) {
+                Text(
+                    "Focus Feed did not open. Tap to try again.",
+                    style = Theme[typography][body],
+                    color = Color.White,
+                    modifier = Modifier.fillMaxSize().background(Color.Black).clickable {
+                        failed = false
+                        ready = false
+                        life++
+                    }.padding(24.dp),
+                )
+            }
             with(window) { Content() }
         }
         pane?.let { visit ->
@@ -338,6 +363,11 @@ private fun PageReader(page: ReadPage, video: FullScreenVideo, onClose: () -> Un
                 override fun doUpdateVisitedHistory(view: WebView, visited: String?, isReload: Boolean) {
                     if (!visited.isNullOrEmpty()) address = visited
                 }
+            }
+            // A PDF or other file is not a page: it goes to the browser, instead of loading here for ever.
+            setDownloadListener { link, _, _, _, _ ->
+                there = true
+                if (link.startsWith("https://") || link.startsWith("http://")) runCatching { links.openUri(link) }
             }
             loadUrl(page.url)
         }

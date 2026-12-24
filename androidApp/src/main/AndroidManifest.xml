@@ -139,7 +139,7 @@
         -->
         <activity
             android:name=".HeraldActivity"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode|keyboard|navigation"
             android:exported="true"
             android:launchMode="singleTask"
             android:supportsPictureInPicture="true"
