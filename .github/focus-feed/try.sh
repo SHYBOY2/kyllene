@@ -28,7 +28,8 @@ lock() { adb shell input keyevent SLEEP; sleep 3; }
 look() { adb shell input keyevent WAKEUP; sleep 3; }
 unlock() { look; adb shell wm dismiss-keyguard; sleep 1; adb shell input text 1234; adb shell input keyevent ENTER; sleep 4; }
 locked() { adb shell dumpsys window | grep -q 'isKeyguardShowing=true\|mShowingLockscreen=true\|mDreamingLockscreen=true' && echo yes || echo no; }
-screen() { adb shell uiautomator dump --windows /sdcard/w.xml >/dev/null 2>&1 || adb shell uiautomator dump /sdcard/w.xml >/dev/null 2>&1; adb shell cat /sdcard/w.xml; }
+# Reads the screen; it can only be read while nothing on it moves, so not with the card's bar running.
+screen() { adb shell rm -f /sdcard/w.xml; adb shell uiautomator dump --windows /sdcard/w.xml >/dev/null 2>&1 || adb shell uiautomator dump /sdcard/w.xml >/dev/null 2>&1; adb shell cat /sdcard/w.xml; }
 # The middle of the first thing on the screen with this name.
 spot() { grep -o "<node[^>]*content-desc=\"$1\"[^>]*" <<<"$2" | head -1 | grep -o 'bounds="[^"]*"' | grep -o '[0-9]*' | tr '\n' ' ' | awk 'NF>=4 {print int(($1+$3)/2), int(($2+$4)/2)}'; }
 # Where the floating window is, in whichever way this Android writes it.
@@ -62,13 +63,18 @@ key play; check "play, with the app out of sight" "$(runs)"
 key next; sleep 2; check "next" "$(is "$(get 'now?id')$(title)" "cccccccccccVideo C")"; check "and it plays" "$(runs)"
 key previous; key previous; sleep 2; check "previous, twice" "$(is "$(get 'now?id')$(title)" "aaaaaaaaaaaVideo A")"; check "and it plays" "$(runs)"
 tried --el seek 100000; T=$(get 'now?t'); check "the bar: to 100 s (now $T)" "$(python3 -c "print('yes' if 100 <= $T < 108 else 'no')")"
-adb shell cmd statusbar expand-notifications; sleep 3; S=$(screen); for n in Previous Pause Next; do check "the card has $n" "$([ -n "$(spot $n "$S")" ] && echo yes || echo no)"; done
-check "and a bar" "$(has 'class="android.widget.SeekBar"' "$S")"; check "and the title" "$(has 'text="Video A"' "$S")"; adb shell cmd statusbar collapse; sleep 1
+key pause; adb shell cmd statusbar expand-notifications; sleep 3; S=$(screen); for n in Previous Play Next; do check "the card in the shade has $n" "$([ -n "$(spot $n "$S")" ] && echo yes || echo no)"; done
+check "and a bar" "$(has 'class="android.widget.SeekBar"' "$S")"; check "and the title" "$(has 'text="Video A"' "$S")"
+X=$(spot Play "$S"); adb shell input tap $X; sleep 2; check "its Play" "$(runs)"; adb shell cmd statusbar collapse; sleep 1
 
 say "Then locked, with a PIN"
 lock; check "it plays on" "$(runs)"; sleep 45; check "still after 45 seconds" "$(runs)"
-look; check "the phone is locked" "$(locked)"; S=$(screen); X=$(spot Pause "$S"); echo "Pause at $X"; check "the card is on the lock screen" "$([ -n "$X" ] && echo yes || echo no)"
-if [ -n "$X" ]; then adb shell input tap $X; sleep 3; check "its Pause works without unlocking" "$(is "$(get 'now?state')$(locked)" 2yes)"; X=$(spot Play "$(screen)"); adb shell input tap $X; sleep 3; check "its Play too" "$(runs)"; fi
+key pause; look; check "the phone is locked" "$(locked)"; S=$(screen); X=$(spot Play "$S"); echo "Play at $X"; check "the card is on the lock screen" "$([ -n "$X" ] && echo yes || echo no)"
+grep -o 'content-desc="[^"]\+"' <<<"$S" | sort -u | head -30 | tr '\n' ' '; echo
+if [ -n "$X" ]; then
+  adb shell input tap $X; sleep 2; check "its Play works without unlocking" "$(runs)"; adb shell input tap $X; sleep 3; check "its Pause too" "$(is "$(get 'now?state')" 2)"
+  Y=$(spot Next "$S"); adb shell input tap $Y; sleep 3; check "its Next too" "$(is "$(get 'now?id')" bbbbbbbbbbb)"; check "and it is still locked" "$(locked)"
+fi
 unlock; check "unlocked" "$(is "$(locked)" no)"; heard
 
 say "Locked from the app itself, five times"
@@ -125,6 +131,11 @@ heard >/dev/null
 say "A saved file"
 order '{"op": "save", "key": "k", "path": "/api/save/aaaaaaaaaaa/m4a/file", "name": "Test sound.m4a", "mime": "audio/mp4"}'; sleep 8
 heard; adb shell ls -la '"/sdcard/Download/Focus Feed/"'; check "in Downloads" "$(adb shell ls '"/sdcard/Download/Focus Feed/"' | grep -q 'Test sound.m4a' && echo yes || echo no)"
+
+say "YouTube's own player, as far as YouTube lets this machine have it"
+front; order '{"real": true}'; order '{"set": {"float": false}}'; sleep 12
+echo "NOTE  it plays: $(runs) (state $(get 'now?state'))"; home; echo "NOTE  and on after leaving: $(runs)"; lock; sleep 20; echo "NOTE  and in the locked phone: $(runs)"
+key pause; echo "NOTE  pause: state $(get 'now?state')"; key play; echo "NOTE  play: $(runs)"; unlock; heard | cut -c1-300
 
 say "Log"; adb logcat -d | grep -E 'FocusSound|FocusPlayer|FATAL EXCEPTION|has died' | grep -v 'ActivityManager.*Allowed' | cut -c1-220 | tail -70
 echo "failed: $bad"

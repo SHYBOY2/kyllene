@@ -97,6 +97,6 @@ jobs:
           bash .github/focus-feed/try.sh "$PKG" >tried.txt 2>&1 && ok=yes || ok=no
           cat tried.txt
           # Said on the run's page too, where it can be read without signing in.
-          grep -E "^(PASS|FAIL|failed)" tried.txt | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g; s/^/::notice title=Tried::/'
+          grep -E "^(PASS|FAIL|NOTE|failed)" tried.txt | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g; s/^/::notice title=Tried::/'
           [ $ok = yes ] || head -c 30000 tried.txt | tr -d '\r' | sed 's/^::[a-z]*:://; s/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g; s/^/::warning title=Everything it said::/'
           [ $ok = yes ]
