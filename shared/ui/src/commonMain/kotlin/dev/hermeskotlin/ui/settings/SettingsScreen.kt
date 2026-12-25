@@ -616,6 +616,7 @@ internal fun SettingsView(
                     }
                     Divider()
                     // The launcher's icon is the phone's; the desktop keeps Herald's own.
+                    ScreenTimeEntry.open?.let { open -> NavRow(title = "Screen time", detail = "Time used and daily limit", icon = Lucide.Smartphone, onClick = open) }
                     if (!isDesktop) NavRow(title = stringResource(Res.string.settings_app_icon), detail = stringResource(appIcon.labelRes), icon = Lucide.LayoutGrid, onClick = onOpenAppIcon)
                     if (!isDesktop) Divider()
                     NavRow(

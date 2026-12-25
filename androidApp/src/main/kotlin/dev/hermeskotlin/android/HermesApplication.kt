@@ -30,6 +30,7 @@ import dev.hermeskotlin.core.wear.WatchRelay
 import dev.hermeskotlin.ui.applyAppLanguage
 import dev.hermeskotlin.ui.di.sharedModules
 import dev.hermeskotlin.ui.handOverStoredLanguage
+import dev.hermeskotlin.ui.settings.ScreenTimeEntry
 import kotlinx.coroutines.flow.first
 import dev.hermeskotlin.ui.systemKeepsAppLanguage
 import kotlinx.coroutines.CoroutineScope
@@ -59,6 +60,8 @@ class HermesApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        ScreenTime.install(this)
+        ScreenTimeEntry.open = { ScreenTime.open(this) }
         val koin = startKoin {
             androidContext(this@HermesApplication)
             modules(sharedModules + notifyModule + wearModule + wearPlatformModule)
