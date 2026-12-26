@@ -139,8 +139,8 @@ private fun FocusFeed(url: String, onClose: () -> Unit) {
     val player = remember(context, url) { (context.findActivity() as? ComponentActivity)?.let { FocusPlayer(it, focusFeedSite(url), leaveFull = video::leave) } }
     val feed = remember(url, life) {
         feedWebView(context, video).apply {
-            // Tells the site it runs in this screen, which can open what it links to.
-            settings.userAgentString = "${settings.userAgentString} FocusFeedApp/4"
+            // Tells the site it runs in this screen, which can open what it links to. From 5 on, YouTube's frames obey it too.
+            settings.userAgentString = "${settings.userAgentString} FocusFeedApp/${if (reachFrames(focusFeedSite(url))) 5 else 4}"
             // The tap that opens a video was on the feed, not on the player inside it.
             settings.mediaPlaybackRequiresUserGesture = false
             window.attach(this, focusFeedSite(url))
@@ -434,6 +434,10 @@ private fun feedWebView(context: Context, video: FullScreenVideo, profile: Strin
     settings.allowContentAccess = false
     webChromeClient = video
 }
+
+/** Puts [inFrameScript] into YouTube's frames of the feed at [site]; false when this phone's web view can't. */
+private fun WebView.reachFrames(site: String): Boolean = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) &&
+    runCatching { WebViewCompat.addDocumentStartJavaScript(this, inFrameScript(site), IN_FRAME_SITES) }.isSuccess
 
 /** Opens [link] in the app [name], or hands it to [otherwise] when that isn't installed. */
 private fun Context.openInApp(name: String, link: String, otherwise: () -> Unit) {
