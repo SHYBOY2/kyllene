@@ -95,7 +95,10 @@ full; order '{"set": {"float": false}}'; home; check "left from full screen" "$(
 
 say "Home button: floating window"
 front; heard >/dev/null; home
-H=$(heard); echo "$H"; check "leaving the app opens the floating window" "$(pinned)"; check "the page is told" "$(has '"float", "on": true' "$H")"; check "it plays" "$(runs)"
+H=$(heard)
+# A slow emulator can deliver the message a little after the window shows: wait for it, up to 10 seconds.
+for n in 1 2 3 4 5; do [ "$(has '"float", "on": true' "$H")" = yes ] && break; sleep 2; H="$H $(heard)"; done
+echo "$H"; check "leaving the app opens the floating window" "$(pinned)"; check "the page is told" "$(has '"float", "on": true' "$H")"; check "it plays" "$(runs)"
 sleep 20; check "the window stays by itself" "$(pinned)"; check "and plays" "$(runs)"
 button toggle; check "its Pause button" "$(is "$(get 'now?state')" 2)"
 button toggle; check "its Play button" "$(runs)"
